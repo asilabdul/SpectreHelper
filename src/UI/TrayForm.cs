@@ -48,6 +48,8 @@ namespace SpectreHelper.UI
         private CheckBox _chkCpuMax;
 
         // Tab 1: Display
+        private ComboBox _cmbMonitors;
+        private string _selectedDisplayName;
         private Panel _pnlRefreshRates;
         private List<Button> _refreshButtons = new List<Button>();
         private ComboBox _cmbColorProfiles;
@@ -505,15 +507,42 @@ namespace SpectreHelper.UI
         {
             var p = _pages[1];
 
-            var c1 = Theme.MakeCard(0, 0, 552, 92);
+            // Card 0: Monitor Selector + Refresh Rate
+            var c1 = Theme.MakeCard(0, 0, 552, 134);
             p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("OLED Refresh Rate (instant switch)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
-            _pnlRefreshRates = new Panel { Location = new Point(12, 38), Size = new Size(528, 38), BackColor = Color.Transparent };
+            c1.Controls.Add(Theme.MakeLabel("Active Monitor & Refresh Rate (defaults to internal laptop OLED)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
+
+            _cmbMonitors = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                Location = new Point(12, 32),
+                Size = new Size(442, 26),
+                BackColor = Theme.CardAlt,
+                ForeColor = Theme.Text,
+                Font = Theme.MakeFont(8.8f, FontStyle.Regular)
+            };
+            _cmbMonitors.SelectedIndexChanged += delegate
+            {
+                if (_uiSyncing) return;
+                var m = _cmbMonitors.SelectedItem as DisplayMonitorInfo;
+                if (m != null)
+                {
+                    _selectedDisplayName = m.DeviceName;
+                    RefreshDisplayControlsForSelectedMonitor();
+                }
+            };
+            c1.Controls.Add(_cmbMonitors);
+
+            var btnRescanMon = Theme.MakeButton("Rescan", 462, 31, 78, 26, Theme.CardAlt);
+            btnRescanMon.Click += delegate { RefreshDisplayPage(); };
+            c1.Controls.Add(btnRescanMon);
+
+            _pnlRefreshRates = new Panel { Location = new Point(12, 68), Size = new Size(528, 56), BackColor = Color.Transparent };
             c1.Controls.Add(_pnlRefreshRates);
 
-            var c2 = Theme.MakeCard(0, 102, 552, 118);
+            var c2 = Theme.MakeCard(0, 144, 552, 118);
             p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("OLED Color Profile (replaces HP Display Control / Portrait Displays)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            c2.Controls.Add(Theme.MakeLabel("Color Profile (replaces HP Display Control / Portrait Displays)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
             _cmbColorProfiles = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
@@ -531,7 +560,7 @@ namespace SpectreHelper.UI
                 var item = _cmbColorProfiles.SelectedItem as ColorProfileItem;
                 if (item == null) return;
                 string msg;
-                bool ok = DisplayController.ApplyColorProfile(item.FileName, out msg);
+                bool ok = DisplayController.ApplyColorProfile(_selectedDisplayName, item.FileName, out msg);
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
             };
             c2.Controls.Add(btnApplyColor);
@@ -552,7 +581,7 @@ namespace SpectreHelper.UI
                         {
                             _cmbColorProfiles.SelectedIndex = k;
                             string msg;
-                            bool ok = DisplayController.ApplyColorProfile(it.FileName, out msg);
+                            bool ok = DisplayController.ApplyColorProfile(_selectedDisplayName, it.FileName, out msg);
                             SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                             return;
                         }
@@ -562,31 +591,31 @@ namespace SpectreHelper.UI
                 c2.Controls.Add(qb);
             }
 
-            var c3 = Theme.MakeCard(0, 230, 552, 134);
+            var c3 = Theme.MakeCard(0, 272, 552, 134);
             p.Controls.Add(c3);
             c3.Controls.Add(Theme.MakeLabel("HDR & Internal Panel Brightness", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
 
-            _btnHdr = Theme.MakeButton("HDR: Checking...", 12, 40, 180, 32, Theme.CardAlt);
+            _btnHdr = Theme.MakeButton("HDR: Checking...", 12, 40, 210, 32, Theme.CardAlt);
             _btnHdr.Font = Theme.MakeFont(8.8f, FontStyle.Bold);
             _btnHdr.Click += delegate
             {
                 bool sup, en;
-                if (DisplayController.GetHdrState(out sup, out en) && sup)
+                if (DisplayController.GetHdrState(_selectedDisplayName, out sup, out en) && sup)
                 {
                     string msg;
-                    bool ok = DisplayController.SetHdrState(!en, out msg);
+                    bool ok = DisplayController.SetHdrState(_selectedDisplayName, !en, out msg);
                     SetStatus(msg, ok ? Theme.Good : Theme.Warn);
-                    RefreshDisplayPage();
+                    RefreshDisplayControlsForSelectedMonitor();
                 }
                 else
                 {
-                    SetStatus("HDR not reported as supported on current display path.", Theme.Warn);
+                    SetStatus("HDR not reported as supported on selected monitor.", Theme.Warn);
                 }
             };
             c3.Controls.Add(_btnHdr);
 
-            c3.Controls.Add(Theme.MakeLabel("Brightness:", 8.8f, FontStyle.Regular, Theme.Muted, 12, 90));
-            _trkBrightness = new TrackBar { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None, Location = new Point(88, 84), Size = new Size(382, 30), BackColor = Theme.Card };
+            c3.Controls.Add(Theme.MakeLabel("Internal Brightness:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 90));
+            _trkBrightness = new TrackBar { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None, Location = new Point(122, 84), Size = new Size(348, 30), BackColor = Theme.Card };
             _lblBrightnessVal = Theme.MakeLabel("50%", 8.8f, FontStyle.Bold, Theme.Text, 480, 90);
             _trkBrightness.ValueChanged += delegate
             {
@@ -602,29 +631,70 @@ namespace SpectreHelper.UI
             _uiSyncing = true;
             try
             {
-                // Refresh rates
+                var mons = DisplayController.GetActiveMonitors();
+                _cmbMonitors.Items.Clear();
+                int selIdx = 0;
+                for (int i = 0; i < mons.Count; i++)
+                {
+                    _cmbMonitors.Items.Add(mons[i]);
+                    if (!string.IsNullOrEmpty(_selectedDisplayName) && mons[i].DeviceName.Equals(_selectedDisplayName, StringComparison.OrdinalIgnoreCase))
+                        selIdx = i;
+                }
+                if (_cmbMonitors.Items.Count > 0)
+                {
+                    _cmbMonitors.SelectedIndex = selIdx;
+                    var picked = _cmbMonitors.SelectedItem as DisplayMonitorInfo;
+                    _selectedDisplayName = picked != null ? picked.DeviceName : DisplayController.GetPreferredDisplayName();
+                }
+                else
+                {
+                    _selectedDisplayName = DisplayController.GetPreferredDisplayName();
+                }
+            }
+            finally { _uiSyncing = false; }
+
+            RefreshDisplayControlsForSelectedMonitor();
+        }
+
+        private void RefreshDisplayControlsForSelectedMonitor()
+        {
+            _uiSyncing = true;
+            try
+            {
+                string disp = string.IsNullOrEmpty(_selectedDisplayName) ? DisplayController.GetPreferredDisplayName() : _selectedDisplayName;
+
+                // Refresh rates (auto-sized pills so 7+ modes like 24..120Hz fit cleanly!)
                 _pnlRefreshRates.Controls.Clear();
                 _refreshButtons.Clear();
-                int curHz = DisplayController.GetCurrentRefreshRate();
-                var rates = DisplayController.GetSupportedRefreshRates();
+                int curHz = DisplayController.GetCurrentRefreshRate(disp);
+                var rates = DisplayController.GetSupportedRefreshRates(disp);
                 if (rates.Count == 0) rates.Add(curHz);
+
+                int btnW = rates.Count <= 5 ? 96 : 68;
+                int gap = 6;
                 int x = 0;
+                int y = 0;
                 foreach (int hz in rates)
                 {
+                    if (x + btnW > _pnlRefreshRates.Width)
+                    {
+                        x = 0;
+                        y += 30;
+                    }
                     int targetHz = hz;
-                    var b = Theme.MakeButton(targetHz + " Hz", x, 0, 96, 32, Theme.CardAlt);
-                    b.Font = Theme.MakeFont(9f, FontStyle.Bold);
+                    var b = Theme.MakeButton(targetHz + " Hz", x, y, btnW, 26, Theme.CardAlt);
+                    b.Font = Theme.MakeFont(8.5f, FontStyle.Bold);
                     Theme.StylePill(b, targetHz == curHz);
                     b.Click += delegate
                     {
                         string msg;
-                        bool ok = DisplayController.SetRefreshRate(targetHz, out msg);
+                        bool ok = DisplayController.SetRefreshRate(disp, targetHz, out msg);
                         SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                         RefreshDisplayPage();
                     };
                     _pnlRefreshRates.Controls.Add(b);
                     _refreshButtons.Add(b);
-                    x += 104;
+                    x += btnW + gap;
                 }
 
                 // Color profiles
@@ -633,7 +703,7 @@ namespace SpectreHelper.UI
                     foreach (var prof in DisplayController.GetColorProfiles())
                         _cmbColorProfiles.Items.Add(prof);
                 }
-                string active = DisplayController.GetCurrentColorProfile();
+                string active = DisplayController.GetCurrentColorProfile(disp);
                 for (int i = 0; i < _cmbColorProfiles.Items.Count; i++)
                 {
                     var it = _cmbColorProfiles.Items[i] as ColorProfileItem;
@@ -646,7 +716,7 @@ namespace SpectreHelper.UI
 
                 // HDR
                 bool sup, en;
-                if (DisplayController.GetHdrState(out sup, out en))
+                if (DisplayController.GetHdrState(disp, out sup, out en))
                 {
                     _btnHdr.Text = sup ? (en ? "HDR: ON (Click to disable)" : "HDR: OFF (Click to enable)") : "HDR: Not Supported";
                     Theme.StylePill(_btnHdr, sup && en);
@@ -1068,13 +1138,16 @@ namespace SpectreHelper.UI
                 }
                 else if (b.ActionType == BindingActionType.ToggleRefreshRate)
                 {
-                    var rates = DisplayController.GetSupportedRefreshRates();
-                    int cur = DisplayController.GetCurrentRefreshRate();
+                    string disp = DisplayController.GetPreferredDisplayName();
+                    var rates = DisplayController.GetSupportedRefreshRates(disp);
+                    int cur = DisplayController.GetCurrentRefreshRate(disp);
                     if (rates.Count >= 2)
                     {
-                        int nextHz = (cur == rates[rates.Count - 1]) ? rates[0] : rates[rates.Count - 1];
+                        int highHz = rates[rates.Count - 1];
+                        int lowHz = rates.Contains(60) ? 60 : rates[0];
+                        int nextHz = (cur == highHz) ? lowHz : highHz;
                         string msg;
-                        DisplayController.SetRefreshRate(nextHz, out msg);
+                        DisplayController.SetRefreshRate(disp, nextHz, out msg);
                         SetStatus(msg, Theme.Good);
                     }
                 }
