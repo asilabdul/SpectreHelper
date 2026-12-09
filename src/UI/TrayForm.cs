@@ -1411,10 +1411,11 @@ namespace SpectreHelper.UI
         {
             try
             {
-                var psi = new ProcessStartInfo(Application.ExecutablePath);
+                var psi = new ProcessStartInfo(Application.ExecutablePath, "--elevated");
                 psi.Verb = "runas";
                 psi.UseShellExecute = true;
                 Process.Start(psi);
+                Program.ReleaseSingleInstanceMutex();
                 QuitApp();
             }
             catch (Exception ex)
