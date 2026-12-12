@@ -17,6 +17,7 @@ namespace SpectreHelper.UI
         public FanCurveControl()
         {
             DoubleBuffered = true;
+            ResizeRedraw = true;
             BackColor = Theme.Bg;
             Cursor = Cursors.Hand;
         }

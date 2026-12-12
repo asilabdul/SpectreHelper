@@ -30,6 +30,8 @@ namespace SpectreHelper.UI
             p.Location = new Point(x, y);
             p.Size = new Size(w, h);
             p.BackColor = Card;
+            p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Resize += delegate { p.Invalidate(); };
             p.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (var pen = new Pen(Border, 1f))

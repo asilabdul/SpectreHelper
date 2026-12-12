@@ -119,6 +119,8 @@ namespace SpectreHelper
         public bool EnablePenHooks;
         public int ProgrammableKeyVk;
         public int ProgrammableKeyScan;
+        public int WindowWidth;
+        public int WindowHeight;
         public List<CurvePoint> Curve;
         public List<ActionBinding> Bindings;
 
@@ -141,6 +143,8 @@ namespace SpectreHelper
             EnablePenHooks = true;
             ProgrammableKeyVk = 0x7B; // F12 default, user can re-capture HP key
             ProgrammableKeyScan = 0;
+            WindowWidth = 0;
+            WindowHeight = 0;
 
             Curve = DefaultCurve();
             Bindings = DefaultBindings();
@@ -227,6 +231,8 @@ namespace SpectreHelper
                 s.EnablePenHooks = GetBool(map, "EnablePenHooks", s.EnablePenHooks);
                 s.ProgrammableKeyVk = GetInt(map, "ProgrammableKeyVk", s.ProgrammableKeyVk);
                 s.ProgrammableKeyScan = GetInt(map, "ProgrammableKeyScan", s.ProgrammableKeyScan);
+                s.WindowWidth = GetInt(map, "WindowWidth", 0);
+                s.WindowHeight = GetInt(map, "WindowHeight", 0);
 
                 string curveStr;
                 if (map.TryGetValue("Curve", out curveStr) && !string.IsNullOrEmpty(curveStr))
@@ -287,6 +293,8 @@ namespace SpectreHelper
                 sb.AppendLine("EnablePenHooks=" + (EnablePenHooks ? "1" : "0"));
                 sb.AppendLine("ProgrammableKeyVk=" + ProgrammableKeyVk);
                 sb.AppendLine("ProgrammableKeyScan=" + ProgrammableKeyScan);
+                sb.AppendLine("WindowWidth=" + WindowWidth);
+                sb.AppendLine("WindowHeight=" + WindowHeight);
 
                 var cParts = new List<string>();
                 for (int i = 0; i < Curve.Count; i++)
