@@ -103,6 +103,9 @@ namespace SpectreHelper
             "SpectreHelper");
 
         public BiosThermalMode ThermalMode;
+        public bool AutoSwitchThermalOnPower;
+        public BiosThermalMode AcThermalMode;
+        public BiosThermalMode BatteryThermalMode;
         public FanControlMode FanMode;
         public int ManualFan1;
         public int ManualFan2;
@@ -122,6 +125,9 @@ namespace SpectreHelper
         public AppSettings()
         {
             ThermalMode = BiosThermalMode.SmartSense;
+            AutoSwitchThermalOnPower = true;
+            AcThermalMode = BiosThermalMode.Performance;
+            BatteryThermalMode = BiosThermalMode.SmartSense;
             FanMode = FanControlMode.BiosAuto;
             ManualFan1 = 28;
             ManualFan2 = 28;
@@ -205,6 +211,9 @@ namespace SpectreHelper
                 }
 
                 s.ThermalMode = (BiosThermalMode)GetInt(map, "ThermalMode", (int)s.ThermalMode);
+                s.AutoSwitchThermalOnPower = GetBool(map, "AutoSwitchThermalOnPower", s.AutoSwitchThermalOnPower);
+                s.AcThermalMode = (BiosThermalMode)GetInt(map, "AcThermalMode", (int)s.AcThermalMode);
+                s.BatteryThermalMode = (BiosThermalMode)GetInt(map, "BatteryThermalMode", (int)s.BatteryThermalMode);
                 s.FanMode = (FanControlMode)GetInt(map, "FanMode", (int)s.FanMode);
                 s.ManualFan1 = Clamp(GetInt(map, "ManualFan1", s.ManualFan1), 0, 51);
                 s.ManualFan2 = Clamp(GetInt(map, "ManualFan2", s.ManualFan2), 0, 51);
@@ -262,6 +271,9 @@ namespace SpectreHelper
                 var sb = new StringBuilder();
                 sb.AppendLine("# SpectreHelper Configuration");
                 sb.AppendLine("ThermalMode=" + (int)ThermalMode);
+                sb.AppendLine("AutoSwitchThermalOnPower=" + (AutoSwitchThermalOnPower ? "1" : "0"));
+                sb.AppendLine("AcThermalMode=" + (int)AcThermalMode);
+                sb.AppendLine("BatteryThermalMode=" + (int)BatteryThermalMode);
                 sb.AppendLine("FanMode=" + (int)FanMode);
                 sb.AppendLine("ManualFan1=" + ManualFan1);
                 sb.AppendLine("ManualFan2=" + ManualFan2);

@@ -21,6 +21,7 @@ namespace SpectreHelper.UI
         private bool _reallyExiting;
         private bool _uiSyncing;
         private double _lastTempC = double.NaN;
+        private int _lastPowerState = -1; // -1=unknown, 0=battery, 1=AC
 
         // Top telemetry & nav
         private Label _lblModel;
@@ -46,6 +47,7 @@ namespace SpectreHelper.UI
         private NumericUpDown _numHyst;
         private NumericUpDown _numFan2Offset;
         private CheckBox _chkCpuMax;
+        private CheckBox _chkAutoPowerMode;
 
         // Tab 1: Display
         private ComboBox _cmbMonitors;
@@ -247,7 +249,7 @@ namespace SpectreHelper.UI
             var p = _pages[0];
 
             // Card 1: HP BIOS Thermal Modes (Command 2 / 0x4C)
-            var c1 = Theme.MakeCard(0, 0, 552, 88);
+            var c1 = Theme.MakeCard(0, 0, 552, 110);
             p.Controls.Add(c1);
             c1.Controls.Add(Theme.MakeLabel("HP BIOS Thermal Mode (replaces myHP System Control)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
 
@@ -260,19 +262,38 @@ namespace SpectreHelper.UI
             for (int i = 0; i < modes.Length; i++)
             {
                 BiosThermalMode m = modes[i];
-                var b = Theme.MakeButton(modeLabels[i], 12 + i * 88, 34, 84, 30, Theme.CardAlt);
+                var b = Theme.MakeButton(modeLabels[i], 12 + i * 88, 32, 84, 28, Theme.CardAlt);
                 b.Font = Theme.MakeFont(8f, FontStyle.Regular);
                 b.Click += delegate { SelectThermalMode(m); };
                 c1.Controls.Add(b);
                 _thermalButtons[m] = b;
             }
 
+            _chkAutoPowerMode = new CheckBox();
+            _chkAutoPowerMode.Text = "Auto-switch on power change: AC → Performance  |  Battery → Smart Sense";
+            _chkAutoPowerMode.ForeColor = Theme.Accent;
+            _chkAutoPowerMode.Font = Theme.MakeFont(8f, FontStyle.Bold);
+            _chkAutoPowerMode.AutoSize = true;
+            _chkAutoPowerMode.Location = new Point(14, 65);
+            _chkAutoPowerMode.Checked = _settings.AutoSwitchThermalOnPower;
+            _chkAutoPowerMode.CheckedChanged += delegate
+            {
+                if (_uiSyncing) return;
+                _settings.AutoSwitchThermalOnPower = _chkAutoPowerMode.Checked;
+                _settings.Save();
+                if (_settings.AutoSwitchThermalOnPower)
+                    CheckAutoPowerThermal(true);
+                else
+                    SetStatus("Auto AC/Battery thermal switching disabled.", Theme.Muted);
+            };
+            c1.Controls.Add(_chkAutoPowerMode);
+
             _chkCpuMax = new CheckBox();
             _chkCpuMax.Text = "Unlock Max CPU Performance (Aggressive Turbo + 100% Min AC state)";
             _chkCpuMax.ForeColor = Theme.Muted;
             _chkCpuMax.Font = Theme.MakeFont(8f, FontStyle.Regular);
             _chkCpuMax.AutoSize = true;
-            _chkCpuMax.Location = new Point(14, 67);
+            _chkCpuMax.Location = new Point(14, 86);
             _chkCpuMax.Checked = _settings.CpuMaxPerformance;
             _chkCpuMax.CheckedChanged += delegate
             {
@@ -288,7 +309,7 @@ namespace SpectreHelper.UI
             c1.Controls.Add(_chkCpuMax);
 
             // Card 2: Fan Control Mode
-            var c2 = Theme.MakeCard(0, 96, 552, 162);
+            var c2 = Theme.MakeCard(0, 118, 552, 154);
             p.Controls.Add(c2);
             c2.Controls.Add(Theme.MakeLabel("Fan Control Mode", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
 
@@ -305,7 +326,7 @@ namespace SpectreHelper.UI
             for (int i = 0; i < fModes.Length; i++)
             {
                 FanControlMode fm = fModes[i];
-                var b = Theme.MakeButton(fLabels[i], 12 + i * 133, 34, 128, 30, Theme.CardAlt);
+                var b = Theme.MakeButton(fLabels[i], 12 + i * 133, 32, 128, 28, Theme.CardAlt);
                 b.Font = Theme.MakeFont(8f, FontStyle.Bold);
                 b.Click += delegate { SelectFanMode(fm); };
                 c2.Controls.Add(b);
@@ -313,9 +334,9 @@ namespace SpectreHelper.UI
             }
 
             // Manual sliders
-            c2.Controls.Add(Theme.MakeLabel("Fan 1:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 78));
-            _trkFan1 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan1, TickStyle = TickStyle.None, Location = new Point(64, 72), Size = new Size(374, 30), BackColor = Theme.Card };
-            _lblFan1Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan1), 8.5f, FontStyle.Bold, Theme.Text, 446, 78);
+            c2.Controls.Add(Theme.MakeLabel("Fan 1:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 72));
+            _trkFan1 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan1, TickStyle = TickStyle.None, Location = new Point(64, 66), Size = new Size(374, 28), BackColor = Theme.Card };
+            _lblFan1Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan1), 8.5f, FontStyle.Bold, Theme.Text, 446, 72);
             _trkFan1.ValueChanged += delegate
             {
                 _lblFan1Val.Text = LevelLabel(_trkFan1.Value);
@@ -334,9 +355,9 @@ namespace SpectreHelper.UI
             c2.Controls.Add(_trkFan1);
             c2.Controls.Add(_lblFan1Val);
 
-            c2.Controls.Add(Theme.MakeLabel("Fan 2:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 114));
-            _trkFan2 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan2, TickStyle = TickStyle.None, Location = new Point(64, 108), Size = new Size(374, 30), BackColor = Theme.Card };
-            _lblFan2Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan2), 8.5f, FontStyle.Bold, Theme.Text, 446, 114);
+            c2.Controls.Add(Theme.MakeLabel("Fan 2:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 104));
+            _trkFan2 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan2, TickStyle = TickStyle.None, Location = new Point(64, 98), Size = new Size(374, 28), BackColor = Theme.Card };
+            _lblFan2Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan2), 8.5f, FontStyle.Bold, Theme.Text, 446, 104);
             _trkFan2.ValueChanged += delegate
             {
                 _lblFan2Val.Text = LevelLabel(_trkFan2.Value);
@@ -348,10 +369,10 @@ namespace SpectreHelper.UI
             c2.Controls.Add(_lblFan2Val);
 
             // Quick presets for manual fans
-            var btnQuiet = Theme.MakeButton("Quiet (L20)", 64, 134, 86, 22, Theme.CardAlt);
-            var btnMed = Theme.MakeButton("Balanced (L32)", 156, 134, 98, 22, Theme.CardAlt);
-            var btnHigh = Theme.MakeButton("High (L42)", 260, 134, 84, 22, Theme.CardAlt);
-            var btnMax = Theme.MakeButton("MAX (100%)", 350, 134, 88, 22, Color.FromArgb(140, 42, 34));
+            var btnQuiet = Theme.MakeButton("Quiet (L20)", 64, 126, 86, 22, Theme.CardAlt);
+            var btnMed = Theme.MakeButton("Balanced (L32)", 156, 126, 98, 22, Theme.CardAlt);
+            var btnHigh = Theme.MakeButton("High (L42)", 260, 126, 84, 22, Theme.CardAlt);
+            var btnMax = Theme.MakeButton("MAX (100%)", 350, 126, 88, 22, Color.FromArgb(140, 42, 34));
             btnQuiet.Click += delegate { SetManualPreset(20); };
             btnMed.Click += delegate { SetManualPreset(32); };
             btnHigh.Click += delegate { SetManualPreset(42); };
@@ -359,11 +380,11 @@ namespace SpectreHelper.UI
             c2.Controls.AddRange(new Control[] { btnQuiet, btnMed, btnHigh, btnMax });
 
             // Card 3: Smart Auto Fan Curve Editor
-            var c3 = Theme.MakeCard(0, 266, 552, 236);
+            var c3 = Theme.MakeCard(0, 280, 552, 222);
             p.Controls.Add(c3);
             c3.Controls.Add(Theme.MakeLabel("Smart Auto Fan Curve (drag points to customize • smooth hysteresis)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
 
-            _curveCtrl = new FanCurveControl { Location = new Point(12, 32), Size = new Size(528, 162) };
+            _curveCtrl = new FanCurveControl { Location = new Point(12, 30), Size = new Size(528, 150) };
             _curveCtrl.SetCurve(_settings.Curve);
             _curveCtrl.CurveChanged += delegate
             {
@@ -374,17 +395,17 @@ namespace SpectreHelper.UI
             };
             c3.Controls.Add(_curveCtrl);
 
-            c3.Controls.Add(Theme.MakeLabel("Hysteresis (°C):", 8.2f, FontStyle.Regular, Theme.Muted, 12, 204));
-            _numHyst = new NumericUpDown { Minimum = 1, Maximum = 10, Value = _settings.FanHysteresisC, Location = new Point(108, 201), Size = new Size(48, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text };
+            c3.Controls.Add(Theme.MakeLabel("Hysteresis (°C):", 8.2f, FontStyle.Regular, Theme.Muted, 12, 190));
+            _numHyst = new NumericUpDown { Minimum = 1, Maximum = 10, Value = _settings.FanHysteresisC, Location = new Point(108, 187), Size = new Size(48, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text };
             _numHyst.ValueChanged += delegate { _settings.FanHysteresisC = (int)_numHyst.Value; _settings.Save(); };
             c3.Controls.Add(_numHyst);
 
-            c3.Controls.Add(Theme.MakeLabel("Fan 2 Offset:", 8.2f, FontStyle.Regular, Theme.Muted, 174, 204));
-            _numFan2Offset = new NumericUpDown { Minimum = -15, Maximum = 15, Value = _settings.Fan2Offset, Location = new Point(254, 201), Size = new Size(52, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text };
+            c3.Controls.Add(Theme.MakeLabel("Fan 2 Offset:", 8.2f, FontStyle.Regular, Theme.Muted, 174, 190));
+            _numFan2Offset = new NumericUpDown { Minimum = -15, Maximum = 15, Value = _settings.Fan2Offset, Location = new Point(254, 187), Size = new Size(52, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text };
             _numFan2Offset.ValueChanged += delegate { _settings.Fan2Offset = (int)_numFan2Offset.Value; _settings.Save(); };
             c3.Controls.Add(_numFan2Offset);
 
-            var btnResetCurve = Theme.MakeButton("Reset Default Curve", 398, 200, 142, 24, Theme.CardAlt);
+            var btnResetCurve = Theme.MakeButton("Reset Default Curve", 398, 186, 142, 24, Theme.CardAlt);
             btnResetCurve.Click += delegate
             {
                 _settings.Curve = AppSettings.DefaultCurve();
@@ -1308,7 +1329,25 @@ namespace SpectreHelper.UI
 
         private void LoadAllInitialStates()
         {
-            if (HpBios.IsElevated())
+            bool onAc = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online);
+            _lastPowerState = onAc ? 1 : 0;
+
+            if (_settings.AutoSwitchThermalOnPower)
+            {
+                BiosThermalMode target = onAc ? _settings.AcThermalMode : _settings.BatteryThermalMode;
+                _settings.ThermalMode = target;
+                SyncThermalButtons();
+                if (HpBios.IsElevated())
+                {
+                    ThreadPool.QueueUserWorkItem(delegate
+                    {
+                        var r = HpBios.SetThermalMode(target);
+                        if (r.Success)
+                            SetStatus((onAc ? "AC power" : "Battery power") + " → Thermal Mode set to " + target + ".", Theme.Good);
+                    });
+                }
+            }
+            else if (HpBios.IsElevated())
             {
                 BiosThermalMode curMode; string err;
                 if (HpBios.TryGetThermalMode(out curMode, out err))
@@ -1320,8 +1359,57 @@ namespace SpectreHelper.UI
             PollAsync();
         }
 
+        private void CheckAutoPowerThermal(bool forceApply)
+        {
+            bool onAc = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online);
+            int curState = onAc ? 1 : 0;
+            if (!_settings.AutoSwitchThermalOnPower)
+            {
+                _lastPowerState = curState;
+                return;
+            }
+            if (!forceApply && _lastPowerState == curState) return;
+
+            _lastPowerState = curState;
+            BiosThermalMode target = onAc ? _settings.AcThermalMode : _settings.BatteryThermalMode;
+            _settings.ThermalMode = target;
+            _settings.Save();
+
+            if (!IsDisposed && IsHandleCreated)
+            {
+                if (InvokeRequired)
+                    BeginInvoke((MethodInvoker)delegate { SyncThermalButtons(); });
+                else
+                    SyncThermalButtons();
+            }
+
+            if (!HpBios.IsElevated())
+            {
+                SetStatus((onAc ? "AC connected" : "Unplugged") + " → " + target + " (Elevate to Admin to apply to BIOS).", Theme.Warn);
+                return;
+            }
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                var r = HpBios.SetThermalMode(target);
+                string prefix = onAc ? "AC connected → " : "Unplugged (Battery) → ";
+                if (r.Success)
+                    SetStatus(prefix + "Thermal Mode switched to " + target + ".", Theme.Good);
+                else
+                    SetStatus(prefix + "Thermal switch failed: " + (!string.IsNullOrEmpty(r.Error) ? r.Error : "RC=" + r.ReturnCode), Theme.Warn);
+            });
+        }
+
         private void ApplyStartupSettings()
         {
+            if (_settings.AutoSwitchThermalOnPower)
+            {
+                bool onAc = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online);
+                _lastPowerState = onAc ? 1 : 0;
+                _settings.ThermalMode = onAc ? _settings.AcThermalMode : _settings.BatteryThermalMode;
+                if (!IsDisposed && IsHandleCreated)
+                    BeginInvoke((MethodInvoker)delegate { SyncThermalButtons(); });
+            }
             HpBios.SetThermalMode(_settings.ThermalMode);
             HpBios.ApplyCpuPerformance(_settings.CpuMaxPerformance);
             var snap = _monitor.Sample(false);
@@ -1331,7 +1419,11 @@ namespace SpectreHelper.UI
 
         private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
         {
-            if (e.Mode == PowerModes.Resume && _settings.ApplyOnStartup && HpBios.IsElevated())
+            if (e.Mode == PowerModes.StatusChange)
+            {
+                CheckAutoPowerThermal(false);
+            }
+            else if (e.Mode == PowerModes.Resume && _settings.ApplyOnStartup && HpBios.IsElevated())
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
@@ -1354,6 +1446,8 @@ namespace SpectreHelper.UI
                     var snap = _monitor.Sample(elevated);
                     var batt = BatteryBiosController.GetBatteryInfo();
                     _lastTempC = !double.IsNaN(snap.AvgTempC) ? snap.AvgTempC : snap.TempC;
+
+                    CheckAutoPowerThermal(false);
 
                     if (elevated && _settings.FanMode == FanControlMode.SmartCurve)
                     {
