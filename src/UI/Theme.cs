@@ -26,6 +26,21 @@ namespace SpectreHelper.UI
         [DllImport("user32.dll", SetLastError = true)]
         private static extern bool DestroyIcon(IntPtr hIcon);
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        public static void ApplyDarkTitleBar(IntPtr hwnd)
+        {
+            if (hwnd == IntPtr.Zero) return;
+            try
+            {
+                int useDark = 1;
+                if (DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int)) != 0)
+                    DwmSetWindowAttribute(hwnd, 19, ref useDark, sizeof(int));
+            }
+            catch { }
+        }
+
         public static Font MakeFont(float size, FontStyle style)
         {
             return new Font("Segoe UI", size, style, GraphicsUnit.Point);
@@ -93,12 +108,13 @@ namespace SpectreHelper.UI
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = Border;
             b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 58, 74);
             b.BackColor = back;
             b.ForeColor = Text;
             b.Font = MakeFont(fontSize, style);
             b.AutoSize = true;
             b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            b.Padding = new Padding(8, 3, 8, 3);
+            b.Padding = new Padding(8, 2, 8, 2);
             b.TextAlign = ContentAlignment.MiddleCenter;
             b.Cursor = Cursors.Hand;
             b.UseVisualStyleBackColor = false;
@@ -113,6 +129,7 @@ namespace SpectreHelper.UI
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = Border;
             b.FlatAppearance.BorderSize = 1;
+            b.FlatAppearance.MouseOverBackColor = Color.FromArgb(52, 58, 74);
             b.BackColor = back;
             b.ForeColor = Text;
             b.Font = MakeFont(fontSize, style);
@@ -120,7 +137,7 @@ namespace SpectreHelper.UI
             b.AutoEllipsis = false;
             b.Padding = new Padding(2, 0, 2, 0);
             b.Margin = new Padding(2, 2, 2, 2);
-            b.MinimumSize = new Size(0, 30);
+            b.MinimumSize = new Size(0, 28);
             b.TextAlign = ContentAlignment.MiddleCenter;
             b.Cursor = Cursors.Hand;
             b.UseVisualStyleBackColor = false;
@@ -132,6 +149,7 @@ namespace SpectreHelper.UI
             b.BackColor = active ? Accent : CardAlt;
             b.ForeColor = active ? Color.White : Text;
             b.FlatAppearance.BorderColor = active ? Accent : Border;
+            b.FlatAppearance.MouseOverBackColor = active ? Color.FromArgb(72, 160, 255) : Color.FromArgb(52, 58, 74);
         }
 
         public static Icon LoadAppIcon()

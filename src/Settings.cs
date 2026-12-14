@@ -231,8 +231,8 @@ namespace SpectreHelper
                 s.EnablePenHooks = GetBool(map, "EnablePenHooks", s.EnablePenHooks);
                 s.ProgrammableKeyVk = GetInt(map, "ProgrammableKeyVk", s.ProgrammableKeyVk);
                 s.ProgrammableKeyScan = GetInt(map, "ProgrammableKeyScan", s.ProgrammableKeyScan);
-                s.WindowWidth = GetInt(map, "WindowWidth", 0);
-                s.WindowHeight = GetInt(map, "WindowHeight", 0);
+                s.WindowWidth = GetInt(map, "WinLogicalW", 0);
+                s.WindowHeight = GetInt(map, "WinLogicalH", 0);
 
                 string curveStr;
                 if (map.TryGetValue("Curve", out curveStr) && !string.IsNullOrEmpty(curveStr))
@@ -293,8 +293,8 @@ namespace SpectreHelper
                 sb.AppendLine("EnablePenHooks=" + (EnablePenHooks ? "1" : "0"));
                 sb.AppendLine("ProgrammableKeyVk=" + ProgrammableKeyVk);
                 sb.AppendLine("ProgrammableKeyScan=" + ProgrammableKeyScan);
-                sb.AppendLine("WindowWidth=" + WindowWidth);
-                sb.AppendLine("WindowHeight=" + WindowHeight);
+                sb.AppendLine("WinLogicalW=" + WindowWidth);
+                sb.AppendLine("WinLogicalH=" + WindowHeight);
 
                 var cParts = new List<string>();
                 for (int i = 0; i < Curve.Count; i++)
