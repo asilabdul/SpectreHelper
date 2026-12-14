@@ -22,10 +22,9 @@ namespace SpectreHelper.UI
         private bool _uiSyncing;
         private double _lastTempC = double.NaN;
         private int _lastPowerState = -1; // -1=unknown, 0=battery, 1=AC
-        private Size _scaledDefaultSize;
         private bool _initializedLayout;
 
-        // Top telemetry & nav
+        // Core layout shell
         private Panel _headerPanel;
         private Panel _tabBarPanel;
         private Panel _contentHost;
@@ -40,6 +39,7 @@ namespace SpectreHelper.UI
         private Label _lblStatus;
         private Button[] _tabButtons;
         private Panel[] _pages;
+        private TableLayoutPanel[] _pageRoots;
         private int _activeTab = 0;
 
         // Tab 0: Thermal & Fans
@@ -50,6 +50,7 @@ namespace SpectreHelper.UI
         private Label _lblFan1Val;
         private Label _lblFan2Val;
         private FanCurveControl _curveCtrl;
+        private Panel _curveCard;
         private NumericUpDown _numHyst;
         private NumericUpDown _numFan2Offset;
         private CheckBox _chkCpuMax;
@@ -58,7 +59,7 @@ namespace SpectreHelper.UI
         // Tab 1: Display
         private ComboBox _cmbMonitors;
         private string _selectedDisplayName;
-        private Panel _pnlRefreshRates;
+        private FlowLayoutPanel _pnlRefreshRates;
         private List<Button> _refreshButtons = new List<Button>();
         private ComboBox _cmbColorProfiles;
         private Button _btnHdr;
@@ -91,6 +92,7 @@ namespace SpectreHelper.UI
         private CheckBox _chkEnablePen;
         private Label _lblCapturedKey;
         private Button _btnCaptureKey;
+        private Panel _bindingsCard;
         private ListBox _lstBindings;
         private ComboBox _cmbActionType;
         private TextBox _txtActionParam;
@@ -98,6 +100,7 @@ namespace SpectreHelper.UI
         // Tab 5: Tools & HP Bloat
         private CheckBox _chkStartupTask;
         private CheckBox _chkApplyStartup;
+        private Panel _servicesCard;
         private ListView _lvServices;
 
         public TrayForm(bool startInTray)
@@ -119,7 +122,7 @@ namespace SpectreHelper.UI
             BackColor = Theme.Bg;
             ForeColor = Theme.Text;
             Font = Theme.MakeFont(9f, FontStyle.Regular);
-            ClientSize = new Size(592, 704);
+            ClientSize = new Size(640, 800);
             ShowInTaskbar = !startInTray;
 
             Icon = Theme.CreateTrayIcon(HpBios.IsElevated());
@@ -135,15 +138,15 @@ namespace SpectreHelper.UI
             BuildFooter();
             BuildTrayIcon();
 
-            // WinForms docks in reverse Z-order: bring Fill host to front so Top/Bottom dock first
+            // WinForms docks in reverse Z-order: Header (back) -> TabBar -> Footer -> Fill host (front)
+            _tabBarPanel.BringToFront();
             _contentHost.BringToFront();
 
             ResumeLayout(true);
             PerformLayout();
 
-            _scaledDefaultSize = Size;
             _initializedLayout = true;
-
+            RefreshDpiMetrics();
             SwitchTab(0);
             FitToScreen(true, true);
             LoadAllInitialStates();
@@ -174,16 +177,23 @@ namespace SpectreHelper.UI
             }
         }
 
+        // ================= DPI & SCREEN SIZING =================
         private float GetDpiScale()
         {
             try
             {
                 using (var g = CreateGraphics())
                 {
-                    return Math.Max(1.0f, g.DpiX / 96.0f);
+                    if (g.DpiX > 0) return Math.Max(1.0f, g.DpiX / 96.0f);
                 }
             }
-            catch { return 1.0f; }
+            catch { }
+            return 1.0f;
+        }
+
+        private int S(int px96)
+        {
+            return (int)Math.Round(px96 * GetDpiScale());
         }
 
         private Screen ResolveTargetScreen(bool preferCursor)
@@ -205,6 +215,88 @@ namespace SpectreHelper.UI
             return Screen.PrimaryScreen;
         }
 
+        private void RefreshDpiMetrics()
+        {
+            if (!_initializedLayout || IsDisposed) return;
+
+            var scr = ResolveTargetScreen(false);
+            var wa = scr.WorkingArea;
+            int margin = S(12);
+            int maxW = Math.Max(360, wa.Width - margin * 2);
+            int maxH = Math.Max(340, wa.Height - margin * 2);
+
+            int minW = Math.Min(S(560), maxW);
+            int minH = Math.Min(S(440), maxH);
+            MinimumSize = new Size(minW, minH);
+
+            int trkH = S(26);
+            if (_trkFan1 != null) _trkFan1.Height = trkH;
+            if (_trkFan2 != null) _trkFan2.Height = trkH;
+            if (_trkBrightness != null) _trkBrightness.Height = trkH;
+            if (_trkSpkVol != null) _trkSpkVol.Height = trkH;
+            if (_trkMicVol != null) _trkMicVol.Height = trkH;
+
+            if (_curveCtrl != null) _curveCtrl.MinimumSize = new Size(S(240), S(148));
+            if (_curveCard != null) _curveCard.MinimumSize = new Size(0, S(254));
+            if (_bindingsCard != null) _bindingsCard.MinimumSize = new Size(0, S(310));
+            if (_lstBindings != null) _lstBindings.MinimumSize = new Size(0, S(120));
+            if (_servicesCard != null) _servicesCard.MinimumSize = new Size(0, S(260));
+            if (_lvServices != null) _lvServices.MinimumSize = new Size(0, S(140));
+
+            int cmbW = S(150);
+            if (_cmbAdaptiveBatt != null) _cmbAdaptiveBatt.Width = cmbW;
+            if (_cmbFanAlwaysOn != null) _cmbFanAlwaysOn.Width = cmbW;
+            if (_cmbFnKeys != null) _cmbFnKeys.Width = cmbW;
+            if (_cmbHyperThread != null) _cmbHyperThread.Width = cmbW;
+
+            int numW = S(56);
+            if (_numHyst != null) _numHyst.Width = numW;
+            if (_numFan2Offset != null) _numFan2Offset.Width = numW;
+
+            int pillMinH = S(28);
+            if (_tabButtons != null)
+            {
+                for (int i = 0; i < _tabButtons.Length; i++)
+                    if (_tabButtons[i] != null) _tabButtons[i].MinimumSize = new Size(0, pillMinH);
+            }
+
+            SyncAllPageRoots();
+            ResizeServiceColumns();
+        }
+
+        private void SyncPageRoot(int idx)
+        {
+            if (_pages == null || _pageRoots == null || idx < 0 || idx >= _pages.Length) return;
+            var page = _pages[idx];
+            var root = _pageRoots[idx];
+            if (page == null || root == null) return;
+
+            int padH = page.Padding.Horizontal;
+            int padV = page.Padding.Vertical;
+            int w = Math.Max(220, page.ClientSize.Width - padH);
+            int h = Math.Max(100, page.ClientSize.Height - padV);
+
+            // Exact viewport width prevents horizontal scrollbar; MinimumSize height allows growing cards to expand,
+            // while MaximumSize.Height = 0 lets AutoSize grow taller than viewport so vertical scrollbar works cleanly.
+            var newMin = new Size(w, h);
+            var newMax = new Size(w, 0);
+            if (root.MinimumSize != newMin || root.MaximumSize != newMax)
+            {
+                root.SuspendLayout();
+                root.MinimumSize = newMin;
+                root.MaximumSize = newMax;
+                root.Width = w;
+                root.ResumeLayout(true);
+            }
+        }
+
+        private void SyncAllPageRoots()
+        {
+            if (_pages == null) return;
+            for (int i = 0; i < _pages.Length; i++)
+                SyncPageRoot(i);
+        }
+
         private void FitToScreen(bool anchorBottomRight, bool preferCursor)
         {
             if (!_initializedLayout || WindowState == FormWindowState.Maximized || WindowState == FormWindowState.Minimized)
@@ -212,57 +304,69 @@ namespace SpectreHelper.UI
 
             var scr = ResolveTargetScreen(preferCursor);
             var wa = scr.WorkingArea;
-            float scale = GetDpiScale();
-            int margin = Math.Max(8, (int)Math.Round(12 * scale));
-
+            int margin = S(12);
             int maxW = Math.Max(360, wa.Width - margin * 2);
             int maxH = Math.Max(340, wa.Height - margin * 2);
 
-            // Sensible minimum size that never exceeds the active screen
-            int minW = Math.Min((int)Math.Round(460 * scale), maxW);
-            int minH = Math.Min((int)Math.Round(420 * scale), maxH);
+            int minW = Math.Min(S(560), maxW);
+            int minH = Math.Min(S(440), maxH);
             MinimumSize = new Size(minW, minH);
 
-            // Preferred size: saved user size if set, otherwise DPI-scaled default
-            int desiredW = _settings.WindowWidth > 0 ? _settings.WindowWidth : Math.Max(_scaledDefaultSize.Width, (int)Math.Round(608 * scale));
-            int desiredH = _settings.WindowHeight > 0 ? _settings.WindowHeight : Math.Max(_scaledDefaultSize.Height, (int)Math.Round(742 * scale));
+            // WindowWidth / WindowHeight are stored in 96-DPI logical units so moving between 100% and 200% monitors scales cleanly
+            int logicalW = _settings.WindowWidth >= 520 ? _settings.WindowWidth : 660;
+            int logicalH = _settings.WindowHeight >= 420 ? _settings.WindowHeight : 835;
 
-            // Keep default open size comfortably within 94% of working area so everything fits cleanly
             int capW = Math.Min(maxW, (int)Math.Round(wa.Width * 0.94));
             int capH = Math.Min(maxH, (int)Math.Round(wa.Height * 0.94));
-            int finalW = AppSettings.Clamp(desiredW, minW, Math.Max(minW, capW));
-            int finalH = AppSettings.Clamp(desiredH, minH, Math.Max(minH, capH));
+
+            int finalW = AppSettings.Clamp(S(logicalW), minW, Math.Max(minW, capW));
+            int finalH = AppSettings.Clamp(S(logicalH), minH, Math.Max(minH, capH));
 
             if (Width != finalW || Height != finalH)
                 Size = new Size(finalW, finalH);
 
-            int x, y;
-            if (anchorBottomRight)
-            {
-                x = wa.Right - Width - margin;
-                y = wa.Bottom - Height - margin;
-            }
-            else
-            {
-                x = Left;
-                y = Top;
-            }
+            int x = anchorBottomRight ? (wa.Right - Width - margin) : Left;
+            int y = anchorBottomRight ? (wa.Bottom - Height - margin) : Top;
 
-            // Clamp so window is guaranteed 100% inside the monitor's WorkingArea
             if (x + Width > wa.Right - margin) x = wa.Right - Width - margin;
             if (y + Height > wa.Bottom - margin) y = wa.Bottom - Height - margin;
             if (x < wa.Left + margin) x = wa.Left + margin;
             if (y < wa.Top + margin) y = wa.Top + margin;
 
             Location = new Point(x, y);
+            SyncAllPageRoots();
+        }
+
+        private void EnsureInsideCurrentScreen()
+        {
+            if (!_initializedLayout || WindowState != FormWindowState.Normal) return;
+            var wa = ResolveTargetScreen(false).WorkingArea;
+            int margin = S(8);
+            int maxW = Math.Max(360, wa.Width - margin * 2);
+            int maxH = Math.Max(340, wa.Height - margin * 2);
+
+            int w = Math.Min(Width, maxW);
+            int h = Math.Min(Height, maxH);
+            if (w != Width || h != Height) Size = new Size(w, h);
+
+            int x = Left;
+            int y = Top;
+            if (x + Width > wa.Right) x = wa.Right - Width;
+            if (y + Height > wa.Bottom) y = wa.Bottom - Height;
+            if (x < wa.Left) x = wa.Left;
+            if (y < wa.Top) y = wa.Top;
+            if (x != Left || y != Top) Location = new Point(x, y);
         }
 
         private void OnFormResizeEnd(object sender, EventArgs e)
         {
             if (!_initializedLayout || WindowState != FormWindowState.Normal) return;
-            _settings.WindowWidth = Width;
-            _settings.WindowHeight = Height;
+            EnsureInsideCurrentScreen();
+            float scale = GetDpiScale();
+            _settings.WindowWidth = (int)Math.Round(Width / scale);
+            _settings.WindowHeight = (int)Math.Round(Height / scale);
             _settings.Save();
+            SyncAllPageRoots();
         }
 
         private void OnDisplaySettingsChanged(object sender, EventArgs e)
@@ -270,7 +374,8 @@ namespace SpectreHelper.UI
             if (IsDisposed || !IsHandleCreated) return;
             BeginInvoke((MethodInvoker)delegate
             {
-                FitToScreen(false, false);
+                RefreshDpiMetrics();
+                EnsureInsideCurrentScreen();
                 if (_activeTab == 1) RefreshDisplayPage();
             });
         }
@@ -279,19 +384,144 @@ namespace SpectreHelper.UI
         protected override void WndProc(ref Message m)
         {
             base.WndProc(ref m);
+            // Let Windows + .NET 4.8 PerMonitorV2 apply the suggested rect smoothly without fighting mid-drag;
+            // only refresh custom DPI metrics and relayout inner containers.
             if (m.Msg == WM_DPICHANGED && _initializedLayout && IsHandleCreated)
             {
                 BeginInvoke((MethodInvoker)delegate
                 {
-                    FitToScreen(false, false);
+                    RefreshDpiMetrics();
                     if (_activeTab == 1) RefreshDisplayControlsForSelectedMonitor();
+                    PerformLayout();
+                    Invalidate(true);
                 });
             }
         }
 
+        // ================= LAYOUT HELPERS =================
+        private static TableLayoutPanel MakeRowTable(int cols, float[] percents)
+        {
+            var t = new TableLayoutPanel();
+            t.ColumnCount = cols;
+            t.RowCount = 1;
+            t.Dock = DockStyle.Fill;
+            t.AutoSize = true;
+            t.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            t.BackColor = Color.Transparent;
+            t.Margin = new Padding(0, 2, 0, 2);
+            t.Padding = new Padding(0);
+            t.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            for (int i = 0; i < cols; i++)
+            {
+                if (percents != null && i < percents.Length && percents[i] > 0f)
+                    t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, percents[i]));
+                else
+                    t.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            }
+            return t;
+        }
+
+        private static TableLayoutPanel MakeCardBody(Panel card, string title, Control rightControl)
+        {
+            var body = new TableLayoutPanel();
+            body.ColumnCount = 1;
+            body.RowCount = 0;
+            body.Dock = DockStyle.Fill;
+            body.AutoSize = true;
+            body.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            body.BackColor = Color.Transparent;
+            body.Margin = new Padding(0);
+            body.Padding = new Padding(0);
+            body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            card.Controls.Add(body);
+
+            if (rightControl == null)
+            {
+                var lbl = Theme.MakeAutoLabel(title, 8.8f, FontStyle.Bold, Theme.Text);
+                lbl.Margin = new Padding(0, 0, 0, 6);
+                AddAutoRow(body, lbl);
+            }
+            else
+            {
+                var hdr = MakeRowTable(2, new float[] { 100f, 0f });
+                hdr.Margin = new Padding(0, 0, 0, 6);
+                var lbl = Theme.MakeAutoLabel(title, 8.8f, FontStyle.Bold, Theme.Text);
+                lbl.Dock = DockStyle.Fill;
+                lbl.TextAlign = ContentAlignment.MiddleLeft;
+                rightControl.Margin = new Padding(6, 0, 0, 0);
+                hdr.Controls.Add(lbl, 0, 0);
+                hdr.Controls.Add(rightControl, 1, 0);
+                AddAutoRow(body, hdr);
+            }
+            return body;
+        }
+
+        private static void AddAutoRow(TableLayoutPanel tbl, Control c)
+        {
+            int r = tbl.RowCount++;
+            tbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tbl.Controls.Add(c, 0, r);
+        }
+
+        private static void AddPercentRow(TableLayoutPanel tbl, Control c, float pct)
+        {
+            int r = tbl.RowCount++;
+            tbl.RowStyles.Add(new RowStyle(SizeType.Percent, pct));
+            tbl.Controls.Add(c, 0, r);
+        }
+
+        private static void AddFillerSpacer(TableLayoutPanel tbl)
+        {
+            var sp = new Panel { Dock = DockStyle.Fill, Height = 1, BackColor = Color.Transparent, Margin = new Padding(0) };
+            AddPercentRow(tbl, sp, 100f);
+        }
+
+        private static CheckBox MakeWrapCheckBox(string text, Color color, FontStyle style)
+        {
+            var cb = new CheckBox();
+            cb.Text = text;
+            cb.UseMnemonic = false;
+            cb.ForeColor = color;
+            cb.Font = Theme.MakeFont(8.2f, style);
+            cb.AutoSize = true;
+            cb.Dock = DockStyle.Fill;
+            cb.Margin = new Padding(2, 3, 2, 2);
+            return cb;
+        }
+
+        private static TableLayoutPanel MakeSliderRow(string label, TrackBar trk, Label valLabel)
+        {
+            var row = MakeRowTable(3, new float[] { 0f, 100f, 0f });
+            var lbl = Theme.MakeAutoLabel(label, 8.5f, FontStyle.Regular, Theme.Muted);
+            lbl.Anchor = AnchorStyles.Left;
+            lbl.Margin = new Padding(0, 0, 8, 0);
+
+            trk.AutoSize = false;
+            trk.Height = 26;
+            trk.TickStyle = TickStyle.None;
+            trk.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            trk.BackColor = Theme.Card;
+            trk.Margin = new Padding(2, 2, 6, 2);
+
+            valLabel.Anchor = AnchorStyles.Right;
+            valLabel.Margin = new Padding(4, 0, 0, 0);
+            valLabel.TextAlign = ContentAlignment.MiddleRight;
+
+            row.Controls.Add(lbl, 0, 0);
+            row.Controls.Add(trk, 1, 0);
+            row.Controls.Add(valLabel, 2, 0);
+            return row;
+        }
+
+        // ================= SHELL: HEADER, TABS, FOOTER =================
         private void BuildHeader()
         {
-            _headerPanel = new Panel { Size = new Size(592, 98), Dock = DockStyle.Top, BackColor = Theme.Card };
+            _headerPanel = new Panel();
+            _headerPanel.Dock = DockStyle.Top;
+            _headerPanel.AutoSize = true;
+            _headerPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _headerPanel.BackColor = Theme.Card;
+            _headerPanel.Padding = new Padding(12, 8, 12, 8);
             _headerPanel.Resize += delegate { _headerPanel.Invalidate(); };
             _headerPanel.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -300,61 +530,78 @@ namespace SpectreHelper.UI
             };
             Controls.Add(_headerPanel);
 
-            var lblTitle = Theme.MakeLabel("SpectreHelper", 13f, FontStyle.Bold, Theme.Text, 14, 10);
-            _headerPanel.Controls.Add(lblTitle);
+            var stack = new TableLayoutPanel();
+            stack.ColumnCount = 1;
+            stack.RowCount = 0;
+            stack.Dock = DockStyle.Top;
+            stack.AutoSize = true;
+            stack.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            stack.BackColor = Color.Transparent;
+            stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _headerPanel.Controls.Add(stack);
 
-            _lblModel = Theme.MakeLabel(HpBios.GetModelName(), 8.5f, FontStyle.Regular, Theme.Muted, 144, 15);
-            _lblModel.AutoSize = false;
-            _lblModel.AutoEllipsis = true;
-            _lblModel.Size = new Size(300, 20);
-            _lblModel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _headerPanel.Controls.Add(_lblModel);
+            // Row 0: Title | Model (ellipsizes cleanly) | Admin badge
+            var r0 = MakeRowTable(3, new float[] { 0f, 100f, 0f });
+            var lblTitle = Theme.MakeAutoLabel("SpectreHelper", 12.5f, FontStyle.Bold, Theme.Text);
+            lblTitle.Anchor = AnchorStyles.Left;
+            lblTitle.Margin = new Padding(0, 0, 10, 0);
+
+            _lblModel = new Label
+            {
+                Text = HpBios.GetModelName(),
+                Font = Theme.MakeFont(8.5f, FontStyle.Regular),
+                ForeColor = Theme.Muted,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 2, 8, 0)
+            };
 
             bool admin = HpBios.IsElevated();
-            _btnAdminBadge = Theme.MakeButton(admin ? "Admin Active" : "Elevate (Admin)", 460, 10, 118, 26, admin ? Color.FromArgb(24, 92, 54) : Color.FromArgb(145, 96, 16));
-            _btnAdminBadge.Font = Theme.MakeFont(8.2f, FontStyle.Bold);
-            _btnAdminBadge.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnAdminBadge = Theme.MakeFlatButton(admin ? "Admin Active" : "Elevate (Admin)",
+                admin ? Color.FromArgb(24, 92, 54) : Color.FromArgb(145, 96, 16), 8.2f, FontStyle.Bold);
+            _btnAdminBadge.Anchor = AnchorStyles.Right;
+            _btnAdminBadge.Margin = new Padding(4, 0, 0, 0);
             _btnAdminBadge.Click += delegate
             {
                 if (!HpBios.IsElevated()) RestartElevated();
                 else SetStatus("Running with full Administrator BIOS WMI access.", Theme.Good);
             };
-            _headerPanel.Controls.Add(_btnAdminBadge);
 
-            // Responsive telemetry strip using 5-column TableLayoutPanel so items never overlap at any DPI
-            var tbl = new TableLayoutPanel();
-            tbl.Location = new Point(10, 44);
-            tbl.Size = new Size(572, 24);
-            tbl.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            tbl.ColumnCount = 5;
-            tbl.RowCount = 1;
-            tbl.BackColor = Color.Transparent;
-            tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 18f));
-            tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 17f));
-            tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23f));
-            tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 23f));
-            tbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 19f));
-            tbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            r0.Controls.Add(lblTitle, 0, 0);
+            r0.Controls.Add(_lblModel, 1, 0);
+            r0.Controls.Add(_btnAdminBadge, 2, 0);
+            AddAutoRow(stack, r0);
 
-            _lblTemp = MakeStripLabel("CPU --°C", 9.2f, FontStyle.Bold, Theme.Accent);
-            _lblLoad = MakeStripLabel("Load --%", 8.8f, FontStyle.Regular, Theme.Text);
-            _lblFan1 = MakeStripLabel("Fan 1: -- RPM", 8.8f, FontStyle.Regular, Theme.Text);
-            _lblFan2 = MakeStripLabel("Fan 2: -- RPM", 8.8f, FontStyle.Regular, Theme.Text);
-            _lblBattTop = MakeStripLabel("Batt --%", 8.8f, FontStyle.Regular, Theme.Good);
+            // Row 1: Responsive 5-column live telemetry strip
+            var r1 = MakeRowTable(5, new float[] { 19f, 16f, 23f, 23f, 19f });
+            r1.Margin = new Padding(0, 6, 0, 2);
+            _lblTemp = MakeStripLabel("CPU --°C", 9.0f, FontStyle.Bold, Theme.Accent);
+            _lblLoad = MakeStripLabel("Load --%", 8.6f, FontStyle.Regular, Theme.Text);
+            _lblFan1 = MakeStripLabel("Fan 1: --", 8.6f, FontStyle.Regular, Theme.Text);
+            _lblFan2 = MakeStripLabel("Fan 2: --", 8.6f, FontStyle.Regular, Theme.Text);
+            _lblBattTop = MakeStripLabel("Batt --%", 8.6f, FontStyle.Regular, Theme.Good);
+            r1.Controls.Add(_lblTemp, 0, 0);
+            r1.Controls.Add(_lblLoad, 1, 0);
+            r1.Controls.Add(_lblFan1, 2, 0);
+            r1.Controls.Add(_lblFan2, 3, 0);
+            r1.Controls.Add(_lblBattTop, 4, 0);
+            AddAutoRow(stack, r1);
 
-            tbl.Controls.Add(_lblTemp, 0, 0);
-            tbl.Controls.Add(_lblLoad, 1, 0);
-            tbl.Controls.Add(_lblFan1, 2, 0);
-            tbl.Controls.Add(_lblFan2, 3, 0);
-            tbl.Controls.Add(_lblBattTop, 4, 0);
-            _headerPanel.Controls.Add(tbl);
-
-            var lblSub = Theme.MakeLabel("Lightweight myHP & Spectre Control replacement  •  Zero WebView2/Electron bloat", 7.8f, FontStyle.Regular, Theme.Muted, 14, 74);
-            lblSub.AutoSize = false;
-            lblSub.AutoEllipsis = true;
-            lblSub.Size = new Size(564, 18);
-            lblSub.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            _headerPanel.Controls.Add(lblSub);
+            // Row 2: Subtitle
+            var lblSub = new Label
+            {
+                Text = "Lightweight myHP & Spectre Control replacement  •  Zero WebView2/Electron bloat",
+                UseMnemonic = false,
+                Font = Theme.MakeFont(7.8f, FontStyle.Regular),
+                ForeColor = Theme.Muted,
+                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                Margin = new Padding(0, 2, 0, 0)
+            };
+            AddAutoRow(stack, lblSub);
         }
 
         private static Label MakeStripLabel(string text, float size, FontStyle style, Color color)
@@ -362,12 +609,15 @@ namespace SpectreHelper.UI
             return new Label
             {
                 Text = text,
+                UseMnemonic = false,
                 Font = Theme.MakeFont(size, style),
                 ForeColor = color,
                 BackColor = Color.Transparent,
                 Dock = DockStyle.Fill,
+                AutoSize = true,
                 AutoEllipsis = true,
-                TextAlign = ContentAlignment.MiddleLeft
+                TextAlign = ContentAlignment.MiddleLeft,
+                Margin = new Padding(0, 1, 4, 1)
             };
         }
 
@@ -376,26 +626,31 @@ namespace SpectreHelper.UI
             string[] names = new string[] { "Thermal", "Display", "Battery", "Audio/Pad", "Keys/Pen", "HP Bloat" };
             _tabButtons = new Button[names.Length];
             _pages = new Panel[names.Length];
+            _pageRoots = new TableLayoutPanel[names.Length];
 
-            _tabBarPanel = new Panel { Size = new Size(592, 38), Dock = DockStyle.Top, Padding = new Padding(10, 6, 10, 4), BackColor = Theme.Bg };
-            var tabTbl = new TableLayoutPanel
-            {
-                Dock = DockStyle.Fill,
-                ColumnCount = names.Length,
-                RowCount = 1,
-                BackColor = Theme.Bg,
-                Margin = new Padding(0),
-                Padding = new Padding(0)
-            };
-            tabTbl.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _tabBarPanel = new Panel();
+            _tabBarPanel.Dock = DockStyle.Top;
+            _tabBarPanel.AutoSize = true;
+            _tabBarPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _tabBarPanel.Padding = new Padding(10, 6, 10, 4);
+            _tabBarPanel.BackColor = Theme.Bg;
+
+            var tabTbl = new TableLayoutPanel();
+            tabTbl.Dock = DockStyle.Top;
+            tabTbl.AutoSize = true;
+            tabTbl.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            tabTbl.ColumnCount = names.Length;
+            tabTbl.RowCount = 1;
+            tabTbl.BackColor = Theme.Bg;
+            tabTbl.Margin = new Padding(0);
+            tabTbl.Padding = new Padding(0);
+            tabTbl.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
             for (int i = 0; i < names.Length; i++)
             {
                 int idx = i;
                 tabTbl.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / names.Length));
-                var b = Theme.MakeButton(names[i], 0, 0, 88, 28, Theme.CardAlt);
-                b.Dock = DockStyle.Fill;
-                b.Margin = new Padding(2, 0, 2, 0);
-                b.Font = Theme.MakeFont(8.5f, FontStyle.Bold);
+                var b = Theme.MakeFillButton(names[i], Theme.CardAlt, 8.4f, FontStyle.Bold);
                 b.Click += delegate { SwitchTab(idx); };
                 tabTbl.Controls.Add(b, i, 0);
                 _tabButtons[i] = b;
@@ -403,20 +658,35 @@ namespace SpectreHelper.UI
             _tabBarPanel.Controls.Add(tabTbl);
             Controls.Add(_tabBarPanel);
 
-            _contentHost = new Panel { Size = new Size(592, 540), Dock = DockStyle.Fill, BackColor = Theme.Bg, Padding = new Padding(12, 4, 12, 4) };
+            _contentHost = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             Controls.Add(_contentHost);
 
             for (int i = 0; i < names.Length; i++)
             {
+                int pageIdx = i;
                 var page = new Panel();
-                page.Size = new Size(568, 532);
                 page.Dock = DockStyle.Fill;
                 page.BackColor = Theme.Bg;
+                page.Padding = new Padding(12, 4, 12, 8);
                 page.AutoScroll = true;
-                page.AutoScrollMargin = new Size(0, 10);
                 page.Visible = false;
+
+                var root = new TableLayoutPanel();
+                root.ColumnCount = 1;
+                root.RowCount = 0;
+                root.Location = new Point(page.Padding.Left, page.Padding.Top);
+                root.AutoSize = true;
+                root.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+                root.BackColor = Theme.Bg;
+                root.Margin = new Padding(0);
+                root.Padding = new Padding(0);
+                root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+
+                page.Controls.Add(root);
+                page.SizeChanged += delegate { SyncPageRoot(pageIdx); };
                 _contentHost.Controls.Add(page);
                 _pages[i] = page;
+                _pageRoots[i] = root;
             }
         }
 
@@ -428,41 +698,21 @@ namespace SpectreHelper.UI
                 _pages[i].Visible = (i == idx);
                 Theme.StylePill(_tabButtons[i], i == idx);
             }
+            SyncPageRoot(idx);
             if (idx == 1) RefreshDisplayPage();
             else if (idx == 2) RefreshBatteryBiosPage();
             else if (idx == 3) RefreshAudioTouchpadPage();
             else if (idx == 5) RefreshToolsPage();
         }
 
-        private static TableLayoutPanel MakeButtonRow(int x, int y, int w, int h, int cols)
-        {
-            var t = new TableLayoutPanel
-            {
-                Location = new Point(x, y),
-                Size = new Size(w, h),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                ColumnCount = cols,
-                RowCount = 1,
-                BackColor = Color.Transparent,
-                Margin = new Padding(0),
-                Padding = new Padding(0)
-            };
-            t.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            for (int i = 0; i < cols; i++)
-                t.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / cols));
-            return t;
-        }
-
         // ================= TAB 0: THERMAL & FANS =================
         private void BuildTabThermal()
         {
-            var p = _pages[0];
-            int pw = 568;
+            var root = _pageRoots[0];
 
-            // Card 1: HP BIOS Thermal Modes (Command 2 / 0x4C)
-            var c1 = Theme.MakeCard(0, 0, pw, 112);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("HP BIOS Thermal Mode (replaces myHP System Control)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
+            // Card 1: HP BIOS Thermal Modes
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "HP BIOS Thermal Mode (replaces myHP System Control)", null);
 
             BiosThermalMode[] modes = new BiosThermalMode[]
             {
@@ -470,26 +720,18 @@ namespace SpectreHelper.UI
                 BiosThermalMode.Cool, BiosThermalMode.Quiet, BiosThermalMode.PowerSaver
             };
             string[] modeLabels = new string[] { "Smart Sense", "Balanced", "Performance", "Cool", "Quiet", "Power Saver" };
-            var modeRow = MakeButtonRow(10, 32, pw - 20, 30, modes.Length);
+            var modeRow = MakeRowTable(modes.Length, new float[] { 16.66f, 16.66f, 16.67f, 16.67f, 16.67f, 16.67f });
             for (int i = 0; i < modes.Length; i++)
             {
                 BiosThermalMode m = modes[i];
-                var b = Theme.MakeButton(modeLabels[i], 0, 0, 84, 28, Theme.CardAlt);
-                b.Dock = DockStyle.Fill;
-                b.Margin = new Padding(2, 0, 2, 0);
-                b.Font = Theme.MakeFont(7.9f, FontStyle.Regular);
-                b.Click += delegate { SelectThermalMode(m); };
-                modeRow.Controls.Add(b, i, 0);
-                _thermalButtons[m] = b;
+                var btn = Theme.MakeFillButton(modeLabels[i], Theme.CardAlt, 8.0f, FontStyle.Regular);
+                btn.Click += delegate { SelectThermalMode(m); };
+                modeRow.Controls.Add(btn, i, 0);
+                _thermalButtons[m] = btn;
             }
-            c1.Controls.Add(modeRow);
+            AddAutoRow(b1, modeRow);
 
-            _chkAutoPowerMode = new CheckBox();
-            _chkAutoPowerMode.Text = "Auto-switch on power change: AC → Performance  |  Battery → Smart Sense";
-            _chkAutoPowerMode.ForeColor = Theme.Accent;
-            _chkAutoPowerMode.Font = Theme.MakeFont(8f, FontStyle.Bold);
-            _chkAutoPowerMode.AutoSize = true;
-            _chkAutoPowerMode.Location = new Point(14, 67);
+            _chkAutoPowerMode = MakeWrapCheckBox("Auto-switch on power change: AC → Performance  |  Battery → Smart Sense", Theme.Accent, FontStyle.Bold);
             _chkAutoPowerMode.Checked = _settings.AutoSwitchThermalOnPower;
             _chkAutoPowerMode.CheckedChanged += delegate
             {
@@ -501,14 +743,9 @@ namespace SpectreHelper.UI
                 else
                     SetStatus("Auto AC/Battery thermal switching disabled.", Theme.Muted);
             };
-            c1.Controls.Add(_chkAutoPowerMode);
+            AddAutoRow(b1, _chkAutoPowerMode);
 
-            _chkCpuMax = new CheckBox();
-            _chkCpuMax.Text = "Unlock Max CPU Performance (Aggressive Turbo + 100% Min AC state)";
-            _chkCpuMax.ForeColor = Theme.Muted;
-            _chkCpuMax.Font = Theme.MakeFont(8f, FontStyle.Regular);
-            _chkCpuMax.AutoSize = true;
-            _chkCpuMax.Location = new Point(14, 88);
+            _chkCpuMax = MakeWrapCheckBox("Unlock Max CPU Performance (Aggressive Turbo + 100% Min AC state)", Theme.Muted, FontStyle.Regular);
             _chkCpuMax.Checked = _settings.CpuMaxPerformance;
             _chkCpuMax.CheckedChanged += delegate
             {
@@ -521,43 +758,33 @@ namespace SpectreHelper.UI
                     SetStatus(_settings.CpuMaxPerformance ? "CPU Max Performance unlocked." : "CPU power policy restored to balanced.", Theme.Good);
                 });
             };
-            c1.Controls.Add(_chkCpuMax);
+            AddAutoRow(b1, _chkCpuMax);
+            AddAutoRow(root, c1);
 
             // Card 2: Fan Control Mode
-            var c2 = Theme.MakeCard(0, 120, pw, 156);
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("Fan Control Mode", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
-
-            var btnDiag = Theme.MakeButton("BIOS Auto-Reset Diagnostics", pw - 190, 6, 178, 24, Theme.CardAlt);
-            btnDiag.Font = Theme.MakeFont(7.8f, FontStyle.Regular);
-            btnDiag.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var c2 = Theme.MakeFlowCard();
+            var btnDiag = Theme.MakeFlatButton("BIOS Diagnostics", Theme.CardAlt, 8.0f, FontStyle.Regular);
             btnDiag.Click += delegate { ShowBiosDiagnostics(); };
-            c2.Controls.Add(btnDiag);
+            var b2 = MakeCardBody(c2, "Fan Control Mode", btnDiag);
 
             FanControlMode[] fModes = new FanControlMode[]
             {
                 FanControlMode.BiosAuto, FanControlMode.SmartCurve, FanControlMode.ManualLinked, FanControlMode.ManualSeparate
             };
-            string[] fLabels = new string[] { "BIOS Auto (No Reboot)", "Smart Auto Curve", "Manual (Linked)", "Manual (Separate)" };
-            var fRow = MakeButtonRow(10, 32, pw - 20, 30, fModes.Length);
+            string[] fLabels = new string[] { "BIOS Auto", "Smart Curve", "Manual Linked", "Manual Split" };
+            var fRow = MakeRowTable(4, new float[] { 25f, 25f, 25f, 25f });
             for (int i = 0; i < fModes.Length; i++)
             {
                 FanControlMode fm = fModes[i];
-                var b = Theme.MakeButton(fLabels[i], 0, 0, 128, 28, Theme.CardAlt);
-                b.Dock = DockStyle.Fill;
-                b.Margin = new Padding(2, 0, 2, 0);
-                b.Font = Theme.MakeFont(7.9f, FontStyle.Bold);
-                b.Click += delegate { SelectFanMode(fm); };
-                fRow.Controls.Add(b, i, 0);
-                _fanModeButtons[fm] = b;
+                var btn = Theme.MakeFillButton(fLabels[i], Theme.CardAlt, 8.2f, FontStyle.Bold);
+                btn.Click += delegate { SelectFanMode(fm); };
+                fRow.Controls.Add(btn, i, 0);
+                _fanModeButtons[fm] = btn;
             }
-            c2.Controls.Add(fRow);
+            AddAutoRow(b2, fRow);
 
-            // Manual sliders
-            c2.Controls.Add(Theme.MakeLabel("Fan 1:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 72));
-            _trkFan1 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan1, TickStyle = TickStyle.None, Location = new Point(64, 66), Size = new Size(pw - 186, 28), BackColor = Theme.Card, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-            _lblFan1Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan1), 8.5f, FontStyle.Bold, Theme.Text, pw - 114, 72);
-            _lblFan1Val.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _trkFan1 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan1 };
+            _lblFan1Val = Theme.MakeAutoLabel(LevelLabel(_settings.ManualFan1), 8.4f, FontStyle.Bold, Theme.Text);
             _trkFan1.ValueChanged += delegate
             {
                 _lblFan1Val.Text = LevelLabel(_trkFan1.Value);
@@ -573,13 +800,10 @@ namespace SpectreHelper.UI
                 }
             };
             _trkFan1.MouseUp += delegate { ApplyManualSliders(); };
-            c2.Controls.Add(_trkFan1);
-            c2.Controls.Add(_lblFan1Val);
+            AddAutoRow(b2, MakeSliderRow("Fan 1:", _trkFan1, _lblFan1Val));
 
-            c2.Controls.Add(Theme.MakeLabel("Fan 2:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 104));
-            _trkFan2 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan2, TickStyle = TickStyle.None, Location = new Point(64, 98), Size = new Size(pw - 186, 28), BackColor = Theme.Card, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-            _lblFan2Val = Theme.MakeLabel(LevelLabel(_settings.ManualFan2), 8.5f, FontStyle.Bold, Theme.Text, pw - 114, 104);
-            _lblFan2Val.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _trkFan2 = new TrackBar { Minimum = 0, Maximum = 51, Value = _settings.ManualFan2 };
+            _lblFan2Val = Theme.MakeAutoLabel(LevelLabel(_settings.ManualFan2), 8.4f, FontStyle.Bold, Theme.Text);
             _trkFan2.ValueChanged += delegate
             {
                 _lblFan2Val.Text = LevelLabel(_trkFan2.Value);
@@ -587,16 +811,14 @@ namespace SpectreHelper.UI
                 _settings.ManualFan2 = _trkFan2.Value;
             };
             _trkFan2.MouseUp += delegate { ApplyManualSliders(); };
-            c2.Controls.Add(_trkFan2);
-            c2.Controls.Add(_lblFan2Val);
+            AddAutoRow(b2, MakeSliderRow("Fan 2:", _trkFan2, _lblFan2Val));
 
-            // Quick presets for manual fans
-            var preRow = MakeButtonRow(62, 126, pw - 178, 24, 4);
-            var btnQuiet = Theme.MakeButton("Quiet (L20)", 0, 0, 86, 22, Theme.CardAlt);
-            var btnMed = Theme.MakeButton("Balanced (L32)", 0, 0, 98, 22, Theme.CardAlt);
-            var btnHigh = Theme.MakeButton("High (L42)", 0, 0, 84, 22, Theme.CardAlt);
-            var btnMax = Theme.MakeButton("MAX (100%)", 0, 0, 88, 22, Color.FromArgb(140, 42, 34));
-            foreach (var pb in new Button[] { btnQuiet, btnMed, btnHigh, btnMax }) { pb.Dock = DockStyle.Fill; pb.Margin = new Padding(2, 0, 2, 0); pb.Font = Theme.MakeFont(7.8f, FontStyle.Regular); }
+            var preRow = MakeRowTable(4, new float[] { 25f, 25f, 25f, 25f });
+            preRow.Margin = new Padding(0, 4, 0, 0);
+            var btnQuiet = Theme.MakeFillButton("Quiet (L20)", Theme.CardAlt, 8.0f, FontStyle.Regular);
+            var btnMed = Theme.MakeFillButton("Balanced (L32)", Theme.CardAlt, 8.0f, FontStyle.Regular);
+            var btnHigh = Theme.MakeFillButton("High (L42)", Theme.CardAlt, 8.0f, FontStyle.Regular);
+            var btnMax = Theme.MakeFillButton("MAX (100%)", Color.FromArgb(140, 42, 34), 8.0f, FontStyle.Bold);
             btnQuiet.Click += delegate { SetManualPreset(20); };
             btnMed.Click += delegate { SetManualPreset(32); };
             btnHigh.Click += delegate { SetManualPreset(42); };
@@ -605,16 +827,30 @@ namespace SpectreHelper.UI
             preRow.Controls.Add(btnMed, 1, 0);
             preRow.Controls.Add(btnHigh, 2, 0);
             preRow.Controls.Add(btnMax, 3, 0);
-            c2.Controls.Add(preRow);
+            AddAutoRow(b2, preRow);
+            AddAutoRow(root, c2);
 
-            // Card 3: Smart Auto Fan Curve Editor (grows vertically when window is resized taller!)
-            var c3 = Theme.MakeCard(0, 284, pw, 242);
-            c3.MinimumSize = new Size(320, 220);
-            c3.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(c3);
-            c3.Controls.Add(Theme.MakeLabel("Smart Auto Fan Curve (drag points to customize • smooth hysteresis)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
+            // Card 3: Smart Auto Fan Curve Editor (stretches to fill remaining vertical height)
+            _curveCard = Theme.MakeFillCard(254);
+            var b3 = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 0,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            b3.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _curveCard.Controls.Add(b3);
 
-            _curveCtrl = new FanCurveControl { Location = new Point(12, 30), Size = new Size(pw - 24, 168), Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right };
+            var lblCurve = Theme.MakeAutoLabel("Smart Auto Fan Curve (drag points to customize • smooth hysteresis)", 8.8f, FontStyle.Bold, Theme.Text);
+            lblCurve.Margin = new Padding(0, 0, 0, 6);
+            AddAutoRow(b3, lblCurve);
+
+            _curveCtrl = new FanCurveControl { Dock = DockStyle.Fill, MinimumSize = new Size(240, 148), Margin = new Padding(0, 0, 0, 6) };
             _curveCtrl.SetCurve(_settings.Curve);
             _curveCtrl.CurveChanged += delegate
             {
@@ -623,24 +859,30 @@ namespace SpectreHelper.UI
                     ThreadPool.QueueUserWorkItem(delegate { _fanEngine.TickSmartCurve(_settings, _lastTempC, true); });
                 SetStatus("Smart Auto fan curve updated and saved.", Theme.Good);
             };
-            c3.Controls.Add(_curveCtrl);
+            AddPercentRow(b3, _curveCtrl, 100f);
 
-            var lblHyst = Theme.MakeLabel("Hysteresis (°C):", 8.2f, FontStyle.Regular, Theme.Muted, 12, 210);
-            lblHyst.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            c3.Controls.Add(lblHyst);
-            _numHyst = new NumericUpDown { Minimum = 1, Maximum = 10, Value = _settings.FanHysteresisC, Location = new Point(108, 207), Size = new Size(48, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            var flowCurve = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            var lblHyst = Theme.MakeAutoLabel("Hysteresis (°C):", 8.2f, FontStyle.Regular, Theme.Muted);
+            lblHyst.Margin = new Padding(0, 5, 4, 2);
+            _numHyst = new NumericUpDown { Minimum = 1, Maximum = 10, Value = _settings.FanHysteresisC, Width = 54, BackColor = Theme.CardAlt, ForeColor = Theme.Text, Margin = new Padding(0, 2, 12, 2) };
             _numHyst.ValueChanged += delegate { _settings.FanHysteresisC = (int)_numHyst.Value; _settings.Save(); };
-            c3.Controls.Add(_numHyst);
 
-            var lblOff = Theme.MakeLabel("Fan 2 Offset:", 8.2f, FontStyle.Regular, Theme.Muted, 174, 210);
-            lblOff.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            c3.Controls.Add(lblOff);
-            _numFan2Offset = new NumericUpDown { Minimum = -15, Maximum = 15, Value = _settings.Fan2Offset, Location = new Point(254, 207), Size = new Size(52, 22), BackColor = Theme.CardAlt, ForeColor = Theme.Text, Anchor = AnchorStyles.Bottom | AnchorStyles.Left };
+            var lblOff = Theme.MakeAutoLabel("Fan 2 Offset:", 8.2f, FontStyle.Regular, Theme.Muted);
+            lblOff.Margin = new Padding(0, 5, 4, 2);
+            _numFan2Offset = new NumericUpDown { Minimum = -15, Maximum = 15, Value = _settings.Fan2Offset, Width = 54, BackColor = Theme.CardAlt, ForeColor = Theme.Text, Margin = new Padding(0, 2, 12, 2) };
             _numFan2Offset.ValueChanged += delegate { _settings.Fan2Offset = (int)_numFan2Offset.Value; _settings.Save(); };
-            c3.Controls.Add(_numFan2Offset);
 
-            var btnResetCurve = Theme.MakeButton("Reset Default Curve", pw - 154, 206, 142, 24, Theme.CardAlt);
-            btnResetCurve.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            var btnResetCurve = Theme.MakeFlatButton("Reset Default Curve", Theme.CardAlt, 8.2f, FontStyle.Regular);
+            btnResetCurve.Margin = new Padding(0, 1, 0, 1);
             btnResetCurve.Click += delegate
             {
                 _settings.Curve = AppSettings.DefaultCurve();
@@ -648,8 +890,10 @@ namespace SpectreHelper.UI
                 _settings.Save();
                 SetStatus("Smart Auto curve reset to defaults.", Theme.Good);
             };
-            c3.Controls.Add(btnResetCurve);
+            flowCurve.Controls.AddRange(new Control[] { lblHyst, _numHyst, lblOff, _numFan2Offset, btnResetCurve });
+            AddAutoRow(b3, flowCurve);
 
+            AddPercentRow(root, _curveCard, 100f);
             SyncThermalButtons();
         }
 
@@ -736,8 +980,10 @@ namespace SpectreHelper.UI
 
             using (var dlg = new Form())
             {
+                dlg.AutoScaleDimensions = new SizeF(96f, 96f);
+                dlg.AutoScaleMode = AutoScaleMode.Dpi;
                 dlg.Text = "HP BIOS WMI Diagnostics";
-                dlg.Size = new Size(560, 400);
+                dlg.Size = new Size(S(560), S(400));
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.BackColor = Theme.Bg;
                 dlg.ForeColor = Theme.Text;
@@ -761,23 +1007,21 @@ namespace SpectreHelper.UI
         // ================= TAB 1: DISPLAY =================
         private void BuildTabDisplay()
         {
-            var p = _pages[1];
-            int pw = 568;
+            var root = _pageRoots[1];
 
-            // Card 0: Monitor Selector + Refresh Rate
-            var c1 = Theme.MakeCard(0, 0, pw, 136);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("Active Monitor & Refresh Rate (defaults to internal laptop OLED)", 8.8f, FontStyle.Bold, Theme.Text, 12, 8));
+            // Card 1: Monitor Selector + Refresh Rate
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "Active Monitor & Refresh Rate (defaults to internal laptop OLED)", null);
 
+            var monRow = MakeRowTable(2, new float[] { 100f, 0f });
             _cmbMonitors = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(12, 32),
-                Size = new Size(pw - 110, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
                 BackColor = Theme.CardAlt,
                 ForeColor = Theme.Text,
-                Font = Theme.MakeFont(8.8f, FontStyle.Regular)
+                Font = Theme.MakeFont(8.8f, FontStyle.Regular),
+                Margin = new Padding(0, 2, 6, 2)
             };
             _cmbMonitors.SelectedIndexChanged += delegate
             {
@@ -789,41 +1033,42 @@ namespace SpectreHelper.UI
                     RefreshDisplayControlsForSelectedMonitor();
                 }
             };
-            c1.Controls.Add(_cmbMonitors);
-
-            var btnRescanMon = Theme.MakeButton("Rescan", pw - 90, 31, 78, 26, Theme.CardAlt);
-            btnRescanMon.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var btnRescanMon = Theme.MakeFlatButton("Rescan", Theme.CardAlt, 8.5f, FontStyle.Regular);
+            btnRescanMon.Margin = new Padding(2, 1, 0, 1);
             btnRescanMon.Click += delegate { RefreshDisplayPage(); };
-            c1.Controls.Add(btnRescanMon);
+            monRow.Controls.Add(_cmbMonitors, 0, 0);
+            monRow.Controls.Add(btnRescanMon, 1, 0);
+            AddAutoRow(b1, monRow);
 
             _pnlRefreshRates = new FlowLayoutPanel
             {
-                Location = new Point(10, 66),
-                Size = new Size(pw - 20, 62),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                BackColor = Color.Transparent,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
                 WrapContents = true,
-                AutoScroll = false
+                BackColor = Color.Transparent,
+                Margin = new Padding(0, 6, 0, 0),
+                Padding = new Padding(0)
             };
-            c1.Controls.Add(_pnlRefreshRates);
+            AddAutoRow(b1, _pnlRefreshRates);
+            AddAutoRow(root, c1);
 
-            var c2 = Theme.MakeCard(0, 146, pw, 118);
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("Color Profile (replaces HP Display Control / Portrait Displays)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            // Card 2: Color Profile
+            var c2 = Theme.MakeFlowCard();
+            var b2 = MakeCardBody(c2, "Color Profile (replaces HP Display Control / Portrait Displays)", null);
+
+            var colRow = MakeRowTable(2, new float[] { 100f, 0f });
             _cmbColorProfiles = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(12, 40),
-                Size = new Size(pw - 178, 28),
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
                 BackColor = Theme.CardAlt,
                 ForeColor = Theme.Text,
-                Font = Theme.MakeFont(9f, FontStyle.Regular)
+                Font = Theme.MakeFont(9f, FontStyle.Regular),
+                Margin = new Padding(0, 2, 6, 2)
             };
-            c2.Controls.Add(_cmbColorProfiles);
-
-            var btnApplyColor = Theme.MakeButton("Apply Profile", pw - 156, 39, 144, 28, Theme.Accent);
-            btnApplyColor.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var btnApplyColor = Theme.MakeFlatButton("Apply Profile", Theme.Accent, 8.6f, FontStyle.Bold);
+            btnApplyColor.Margin = new Padding(2, 1, 0, 1);
             btnApplyColor.Click += delegate
             {
                 var item = _cmbColorProfiles.SelectedItem as ColorProfileItem;
@@ -832,18 +1077,18 @@ namespace SpectreHelper.UI
                 bool ok = DisplayController.ApplyColorProfile(_selectedDisplayName, item.FileName, out msg);
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
             };
-            c2.Controls.Add(btnApplyColor);
+            colRow.Controls.Add(_cmbColorProfiles, 0, 0);
+            colRow.Controls.Add(btnApplyColor, 1, 0);
+            AddAutoRow(b2, colRow);
 
-            // Quick color preset buttons
             string[] quickNames = new string[] { "Native", "Web(sRGB)", "Photos and Videos (P3-D65)", "Low Blue Light" };
             string[] quickLabels = new string[] { "Native OLED", "sRGB (Web)", "Display P3", "Low Blue Light" };
-            var qRow = MakeButtonRow(10, 78, pw - 20, 28, quickNames.Length);
+            var qRow = MakeRowTable(4, new float[] { 25f, 25f, 25f, 25f });
+            qRow.Margin = new Padding(0, 6, 0, 0);
             for (int i = 0; i < quickNames.Length; i++)
             {
                 string qTarget = quickNames[i];
-                var qb = Theme.MakeButton(quickLabels[i], 0, 0, 126, 26, Theme.CardAlt);
-                qb.Dock = DockStyle.Fill;
-                qb.Margin = new Padding(2, 0, 2, 0);
+                var qb = Theme.MakeFillButton(quickLabels[i], Theme.CardAlt, 8.2f, FontStyle.Regular);
                 qb.Click += delegate
                 {
                     for (int k = 0; k < _cmbColorProfiles.Items.Count; k++)
@@ -862,14 +1107,15 @@ namespace SpectreHelper.UI
                 };
                 qRow.Controls.Add(qb, i, 0);
             }
-            c2.Controls.Add(qRow);
+            AddAutoRow(b2, qRow);
+            AddAutoRow(root, c2);
 
-            var c3 = Theme.MakeCard(0, 274, pw, 134);
-            p.Controls.Add(c3);
-            c3.Controls.Add(Theme.MakeLabel("HDR & Internal Panel Brightness", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            // Card 3: HDR & Brightness
+            var c3 = Theme.MakeFlowCard();
+            var b3 = MakeCardBody(c3, "HDR & Internal Panel Brightness", null);
 
-            _btnHdr = Theme.MakeButton("HDR: Checking...", 12, 40, 224, 32, Theme.CardAlt);
-            _btnHdr.Font = Theme.MakeFont(8.8f, FontStyle.Bold);
+            _btnHdr = Theme.MakeFlatButton("HDR: Checking...", Theme.CardAlt, 8.6f, FontStyle.Bold);
+            _btnHdr.Margin = new Padding(0, 2, 0, 8);
             _btnHdr.Click += delegate
             {
                 bool sup, en;
@@ -885,19 +1131,18 @@ namespace SpectreHelper.UI
                     SetStatus("HDR not reported as supported on selected monitor.", Theme.Warn);
                 }
             };
-            c3.Controls.Add(_btnHdr);
+            AddAutoRow(b3, _btnHdr);
 
-            c3.Controls.Add(Theme.MakeLabel("Internal Brightness:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 90));
-            _trkBrightness = new TrackBar { Minimum = 0, Maximum = 100, Value = 50, TickStyle = TickStyle.None, Location = new Point(126, 84), Size = new Size(pw - 196, 30), BackColor = Theme.Card, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
-            _lblBrightnessVal = Theme.MakeLabel("50%", 8.8f, FontStyle.Bold, Theme.Text, pw - 62, 90);
-            _lblBrightnessVal.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _trkBrightness = new TrackBar { Minimum = 0, Maximum = 100, Value = 50 };
+            _lblBrightnessVal = Theme.MakeAutoLabel("50%", 8.6f, FontStyle.Bold, Theme.Text);
             _trkBrightness.ValueChanged += delegate
             {
                 _lblBrightnessVal.Text = _trkBrightness.Value + "%";
                 if (!_uiSyncing) DisplayController.SetBrightness(_trkBrightness.Value);
             };
-            c3.Controls.Add(_trkBrightness);
-            c3.Controls.Add(_lblBrightnessVal);
+            AddAutoRow(b3, MakeSliderRow("Internal Brightness:", _trkBrightness, _lblBrightnessVal));
+            AddAutoRow(root, c3);
+            AddFillerSpacer(root);
         }
 
         private void RefreshDisplayPage()
@@ -937,22 +1182,19 @@ namespace SpectreHelper.UI
             {
                 string disp = string.IsNullOrEmpty(_selectedDisplayName) ? DisplayController.GetPreferredDisplayName() : _selectedDisplayName;
 
-                // Refresh rates (FlowLayoutPanel wraps pills cleanly at any DPI & window width!)
+                _pnlRefreshRates.SuspendLayout();
                 _pnlRefreshRates.Controls.Clear();
                 _refreshButtons.Clear();
                 int curHz = DisplayController.GetCurrentRefreshRate(disp);
                 var rates = DisplayController.GetSupportedRefreshRates(disp);
                 if (rates.Count == 0) rates.Add(curHz);
 
-                float scale = GetDpiScale();
-                int btnW = (int)Math.Round((rates.Count <= 5 ? 92 : 70) * scale);
-                int btnH = (int)Math.Round(26 * scale);
                 foreach (int hz in rates)
                 {
                     int targetHz = hz;
-                    var b = Theme.MakeButton(targetHz + " Hz", 0, 0, btnW, btnH, Theme.CardAlt);
-                    b.Margin = new Padding(2, 2, 4, 2);
-                    b.Font = Theme.MakeFont(8.4f, FontStyle.Bold);
+                    var b = Theme.MakeFlatButton(targetHz + " Hz", Theme.CardAlt, 8.4f, FontStyle.Bold);
+                    b.MinimumSize = new Size(S(64), S(28));
+                    b.Margin = new Padding(0, 2, 6, 4);
                     Theme.StylePill(b, targetHz == curHz);
                     b.Click += delegate
                     {
@@ -964,8 +1206,8 @@ namespace SpectreHelper.UI
                     _pnlRefreshRates.Controls.Add(b);
                     _refreshButtons.Add(b);
                 }
+                _pnlRefreshRates.ResumeLayout(true);
 
-                // Color profiles
                 if (_cmbColorProfiles.Items.Count == 0)
                 {
                     foreach (var prof in DisplayController.GetColorProfiles())
@@ -982,7 +1224,6 @@ namespace SpectreHelper.UI
                     }
                 }
 
-                // HDR
                 bool sup, en;
                 if (DisplayController.GetHdrState(disp, out sup, out en))
                 {
@@ -990,7 +1231,6 @@ namespace SpectreHelper.UI
                     Theme.StylePill(_btnHdr, sup && en);
                 }
 
-                // Brightness
                 int br = DisplayController.GetBrightness();
                 if (br >= 0 && br <= 100)
                 {
@@ -1004,46 +1244,69 @@ namespace SpectreHelper.UI
         // ================= TAB 2: BATTERY & BIOS =================
         private void BuildTabBatteryBios()
         {
-            var p = _pages[2];
-            int pw = 568;
+            var root = _pageRoots[2];
 
-            var c1 = Theme.MakeCard(0, 0, pw, 128);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("Battery Telemetry & Health", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
-            _lblBattBig = Theme.MakeLabel("--%", 20f, FontStyle.Bold, Theme.Good, 12, 34);
-            _lblBattSub = Theme.MakeLabel("Power status...", 9f, FontStyle.Regular, Theme.Text, 106, 40);
-            _lblBattHealth = Theme.MakeLabel("Design / Full Capacity: run as Admin for detailed WMI metrics", 8.4f, FontStyle.Regular, Theme.Muted, 14, 82);
-            _lblAdaptiveStatus = Theme.MakeLabel("Adaptive Battery Extender Status: --", 8.4f, FontStyle.Regular, Theme.Accent, 14, 102);
-            c1.Controls.AddRange(new Control[] { _lblBattBig, _lblBattSub, _lblBattHealth, _lblAdaptiveStatus });
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "Battery Telemetry & Health", null);
 
-            var c2 = Theme.MakeCard(0, 138, pw, 260);
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("HP BIOS Hardware Toggles (root\\HP\\InstrumentedBIOS)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
-            c2.Controls.Add(Theme.MakeLabel("Changes are written directly to BIOS — no F10 reboot menu needed.", 8f, FontStyle.Regular, Theme.Muted, 12, 32));
+            var topRow = MakeRowTable(2, new float[] { 0f, 100f });
+            _lblBattBig = Theme.MakeAutoLabel("--%", 20f, FontStyle.Bold, Theme.Good);
+            _lblBattBig.Margin = new Padding(0, 0, 14, 0);
+            _lblBattSub = Theme.MakeAutoLabel("Power status...", 9f, FontStyle.Regular, Theme.Text);
+            _lblBattSub.Dock = DockStyle.Fill;
+            _lblBattSub.TextAlign = ContentAlignment.MiddleLeft;
+            topRow.Controls.Add(_lblBattBig, 0, 0);
+            topRow.Controls.Add(_lblBattSub, 1, 0);
+            AddAutoRow(b1, topRow);
 
-            _cmbAdaptiveBatt = AddBiosRow(c2, pw, 66, "Adaptive Battery Extender", "Adaptive Battery Extender", new string[] { "Enable", "Disable" });
-            _cmbFanAlwaysOn = AddBiosRow(c2, pw, 112, "Fan Always On (BIOS)", "Fan Always On", new string[] { "Enable", "Disable" });
-            _cmbFnKeys = AddBiosRow(c2, pw, 158, "Action Keys (Hotkeys w/o Fn)", "Launch Hotkeys without Fn Keypress", new string[] { "Auto", "Enable", "Disable" });
-            _cmbHyperThread = AddBiosRow(c2, pw, 204, "Intel Hyper-Threading", "Hyper-Threading", new string[] { "Enable", "Disable" });
+            _lblBattHealth = Theme.MakeAutoLabel("Design / Full Capacity: run as Admin for detailed WMI metrics", 8.4f, FontStyle.Regular, Theme.Muted);
+            _lblBattHealth.Dock = DockStyle.Fill;
+            _lblBattHealth.Margin = new Padding(0, 6, 0, 2);
+            AddAutoRow(b1, _lblBattHealth);
+
+            _lblAdaptiveStatus = Theme.MakeAutoLabel("Adaptive Battery Extender Status: --", 8.4f, FontStyle.Regular, Theme.Accent);
+            _lblAdaptiveStatus.Dock = DockStyle.Fill;
+            AddAutoRow(b1, _lblAdaptiveStatus);
+            AddAutoRow(root, c1);
+
+            var c2 = Theme.MakeFlowCard();
+            var b2 = MakeCardBody(c2, "HP BIOS Hardware Toggles (root\\HP\\InstrumentedBIOS)", null);
+            var sub = Theme.MakeAutoLabel("Changes are written directly to BIOS — no F10 reboot menu needed.", 8.1f, FontStyle.Regular, Theme.Muted);
+            sub.Dock = DockStyle.Fill;
+            sub.Margin = new Padding(0, 0, 0, 8);
+            AddAutoRow(b2, sub);
+
+            _cmbAdaptiveBatt = AddBiosRow(b2, "Adaptive Battery Extender", "Adaptive Battery Extender", new string[] { "Enable", "Disable" });
+            _cmbFanAlwaysOn = AddBiosRow(b2, "Fan Always On (BIOS)", "Fan Always On", new string[] { "Enable", "Disable" });
+            _cmbFnKeys = AddBiosRow(b2, "Action Keys (Hotkeys w/o Fn)", "Launch Hotkeys without Fn Keypress", new string[] { "Auto", "Enable", "Disable" });
+            _cmbHyperThread = AddBiosRow(b2, "Intel Hyper-Threading", "Hyper-Threading", new string[] { "Enable", "Disable" });
+            AddAutoRow(root, c2);
+            AddFillerSpacer(root);
         }
 
-        private ComboBox AddBiosRow(Panel parent, int pw, int y, string label, string biosKey, string[] options)
+        private ComboBox AddBiosRow(TableLayoutPanel parent, string label, string biosKey, string[] options)
         {
-            parent.Controls.Add(Theme.MakeLabel(label, 8.8f, FontStyle.Regular, Theme.Text, 14, y + 5));
+            var row = MakeRowTable(3, new float[] { 100f, 0f, 0f });
+            row.Margin = new Padding(0, 4, 0, 4);
+
+            var lbl = Theme.MakeAutoLabel(label, 8.6f, FontStyle.Regular, Theme.Text);
+            lbl.Dock = DockStyle.Fill;
+            lbl.TextAlign = ContentAlignment.MiddleLeft;
+
             var cmb = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(pw - 294, y),
-                Size = new Size(150, 26),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                Width = 150,
+                Anchor = AnchorStyles.Right,
                 BackColor = Theme.CardAlt,
-                ForeColor = Theme.Text
+                ForeColor = Theme.Text,
+                Margin = new Padding(6, 2, 6, 2)
             };
             cmb.Items.AddRange(options);
-            parent.Controls.Add(cmb);
 
-            var btn = Theme.MakeButton("Save to BIOS", pw - 134, y - 1, 120, 27, Theme.Accent);
-            btn.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var btn = Theme.MakeFlatButton("Save to BIOS", Theme.Accent, 8.4f, FontStyle.Bold);
+            btn.Anchor = AnchorStyles.Right;
+            btn.Margin = new Padding(2, 1, 0, 1);
             btn.Click += delegate
             {
                 if (cmb.SelectedItem == null) return;
@@ -1053,7 +1316,11 @@ namespace SpectreHelper.UI
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                 if (ok) RefreshBatteryBiosPage();
             };
-            parent.Controls.Add(btn);
+
+            row.Controls.Add(lbl, 0, 0);
+            row.Controls.Add(cmb, 1, 0);
+            row.Controls.Add(btn, 2, 0);
+            AddAutoRow(parent, row);
             return cmb;
         }
 
@@ -1113,18 +1380,17 @@ namespace SpectreHelper.UI
         // ================= TAB 3: AUDIO & TOUCHPAD =================
         private void BuildTabAudioTouchpad()
         {
-            var p = _pages[3];
-            int pw = 568;
+            var root = _pageRoots[3];
 
-            // Card 1: Haptic Touchpad Edge Gestures
-            var c1 = Theme.MakeCard(0, 0, pw, 108);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("Haptic Touchpad Edge Gestures (Volume & Brightness Swipe)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
-            _lblTouchpadVendor = Theme.MakeLabel("Detecting ELAN / Synaptics driver...", 8.3f, FontStyle.Regular, Theme.Muted, 12, 34);
-            c1.Controls.Add(_lblTouchpadVendor);
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "Haptic Touchpad Edge Gestures (Volume & Brightness Swipe)", null);
 
-            _btnTouchpadToggle = Theme.MakeButton("Edge Gestures: --", 12, 62, 250, 32, Theme.CardAlt);
-            _btnTouchpadToggle.Font = Theme.MakeFont(8.8f, FontStyle.Bold);
+            _lblTouchpadVendor = Theme.MakeAutoLabel("Detecting ELAN / Synaptics driver...", 8.3f, FontStyle.Regular, Theme.Muted);
+            _lblTouchpadVendor.Dock = DockStyle.Fill;
+            _lblTouchpadVendor.Margin = new Padding(0, 0, 0, 6);
+            AddAutoRow(b1, _lblTouchpadVendor);
+
+            _btnTouchpadToggle = Theme.MakeFlatButton("Edge Gestures: --", Theme.CardAlt, 8.6f, FontStyle.Bold);
             _btnTouchpadToggle.Click += delegate
             {
                 bool cur; string vendor, err;
@@ -1137,35 +1403,39 @@ namespace SpectreHelper.UI
                 }
                 else SetStatus(err, Theme.Warn);
             };
-            c1.Controls.Add(_btnTouchpadToggle);
+            AddAutoRow(b1, _btnTouchpadToggle);
+            AddAutoRow(root, c1);
 
-            // Card 2: Audio & Mic Control
-            var c2 = Theme.MakeCard(0, 118, pw, 260);
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("Audio & Microphone Control (replaces myHP Audio Control)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            var c2 = Theme.MakeFlowCard();
+            var b2 = MakeCardBody(c2, "Audio & Microphone Control (replaces myHP Audio Control)", null);
 
-            _lblSpkName = Theme.MakeLabel("Output: --", 8.5f, FontStyle.Regular, Theme.Muted, 12, 38);
-            c2.Controls.Add(_lblSpkName);
-            _trkSpkVol = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Location = new Point(12, 60), Size = new Size(pw - 136, 30), BackColor = Theme.Card, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            _lblSpkName = Theme.MakeAutoLabel("Output: --", 8.4f, FontStyle.Regular, Theme.Muted);
+            _lblSpkName.Dock = DockStyle.Fill;
+            AddAutoRow(b2, _lblSpkName);
+
+            var spkRow = MakeRowTable(2, new float[] { 100f, 0f });
+            _trkSpkVol = new TrackBar { Minimum = 0, Maximum = 100, AutoSize = false, Height = 26, TickStyle = TickStyle.None, Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0, 2, 8, 2) };
             _trkSpkVol.ValueChanged += delegate { if (!_uiSyncing) AudioController.SetOutputVolume(_trkSpkVol.Value); };
-            c2.Controls.Add(_trkSpkVol);
-            _btnSpkMute = Theme.MakeButton("Mute", pw - 116, 58, 102, 28, Theme.CardAlt);
-            _btnSpkMute.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnSpkMute = Theme.MakeFlatButton("Mute", Theme.CardAlt, 8.4f, FontStyle.Bold);
             _btnSpkMute.Click += delegate
             {
                 var st = AudioController.GetState();
                 AudioController.SetOutputMute(!st.OutputMuted);
                 RefreshAudioTouchpadPage();
             };
-            c2.Controls.Add(_btnSpkMute);
+            spkRow.Controls.Add(_trkSpkVol, 0, 0);
+            spkRow.Controls.Add(_btnSpkMute, 1, 0);
+            AddAutoRow(b2, spkRow);
 
-            _lblMicName = Theme.MakeLabel("Input: --", 8.5f, FontStyle.Regular, Theme.Muted, 12, 106);
-            c2.Controls.Add(_lblMicName);
-            _trkMicVol = new TrackBar { Minimum = 0, Maximum = 100, TickStyle = TickStyle.None, Location = new Point(12, 128), Size = new Size(pw - 136, 30), BackColor = Theme.Card, Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right };
+            _lblMicName = Theme.MakeAutoLabel("Input: --", 8.4f, FontStyle.Regular, Theme.Muted);
+            _lblMicName.Dock = DockStyle.Fill;
+            _lblMicName.Margin = new Padding(0, 8, 0, 2);
+            AddAutoRow(b2, _lblMicName);
+
+            var micRow = MakeRowTable(2, new float[] { 100f, 0f });
+            _trkMicVol = new TrackBar { Minimum = 0, Maximum = 100, AutoSize = false, Height = 26, TickStyle = TickStyle.None, Dock = DockStyle.Fill, BackColor = Theme.Card, Margin = new Padding(0, 2, 8, 2) };
             _trkMicVol.ValueChanged += delegate { if (!_uiSyncing) AudioController.SetInputVolume(_trkMicVol.Value); };
-            c2.Controls.Add(_trkMicVol);
-            _btnMicMute = Theme.MakeButton("Mute Mic", pw - 116, 126, 102, 28, Theme.CardAlt);
-            _btnMicMute.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnMicMute = Theme.MakeFlatButton("Mute Mic", Theme.CardAlt, 8.4f, FontStyle.Bold);
             _btnMicMute.Click += delegate
             {
                 bool muted;
@@ -1173,12 +1443,13 @@ namespace SpectreHelper.UI
                 SetStatus(muted ? "Microphone Muted" : "Microphone Unmuted", Theme.Good);
                 RefreshAudioTouchpadPage();
             };
-            c2.Controls.Add(_btnMicMute);
+            micRow.Controls.Add(_trkMicVol, 0, 0);
+            micRow.Controls.Add(_btnMicMute, 1, 0);
+            AddAutoRow(b2, micRow);
 
-            var audRow = MakeButtonRow(10, 174, pw - 20, 32, 2);
-            _btnAudioFx = Theme.MakeButton("Audio Enhancements (DTS/APO): ON", 0, 0, 260, 32, Theme.CardAlt);
-            _btnAudioFx.Dock = DockStyle.Fill;
-            _btnAudioFx.Margin = new Padding(2, 0, 4, 0);
+            var audBtns = MakeRowTable(2, new float[] { 50f, 50f });
+            audBtns.Margin = new Padding(0, 10, 0, 4);
+            _btnAudioFx = Theme.MakeFillButton("Audio Enhancements (DTS/APO): ON", Theme.CardAlt, 8.3f, FontStyle.Regular);
             _btnAudioFx.Click += delegate
             {
                 var st = AudioController.GetState();
@@ -1187,19 +1458,17 @@ namespace SpectreHelper.UI
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                 RefreshAudioTouchpadPage();
             };
-            audRow.Controls.Add(_btnAudioFx, 0, 0);
-
-            var btnDts = Theme.MakeButton("Open DTS Sound Unbound", 0, 0, 256, 32, Theme.AccentDark);
-            btnDts.Dock = DockStyle.Fill;
-            btnDts.Margin = new Padding(4, 0, 2, 0);
+            var btnDts = Theme.MakeFillButton("Open DTS Sound Unbound", Theme.AccentDark, 8.3f, FontStyle.Bold);
             btnDts.Click += delegate { AudioController.OpenDtsApp(); };
-            audRow.Controls.Add(btnDts, 1, 0);
-            c2.Controls.Add(audRow);
+            audBtns.Controls.Add(_btnAudioFx, 0, 0);
+            audBtns.Controls.Add(btnDts, 1, 0);
+            AddAutoRow(b2, audBtns);
 
-            var btnWinSound = Theme.MakeButton("Windows Sound & AI Noise Reduction (Studio Effects)", 12, 214, pw - 24, 30, Theme.CardAlt);
-            btnWinSound.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            var btnWinSound = Theme.MakeFillButton("Windows Sound & AI Noise Reduction (Studio Effects)", Theme.CardAlt, 8.3f, FontStyle.Regular);
             btnWinSound.Click += delegate { AudioController.OpenSoundSettings(); };
-            c2.Controls.Add(btnWinSound);
+            AddAutoRow(b2, btnWinSound);
+            AddAutoRow(root, c2);
+            AddFillerSpacer(root);
         }
 
         private void RefreshAudioTouchpadPage()
@@ -1240,26 +1509,33 @@ namespace SpectreHelper.UI
         // ================= TAB 4: KEYS & PEN =================
         private void BuildTabKeysPen()
         {
-            var p = _pages[4];
-            int pw = 568;
+            var root = _pageRoots[4];
 
-            var c1 = Theme.MakeCard(0, 0, pw, 92);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("HP Programmable Key & ELAN MPP 2.0 Pen Button Remapper", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "HP Programmable Key & ELAN MPP 2.0 Pen Button Remapper", null);
 
-            _chkEnableHotkeys = new CheckBox { Text = "Enable HP Key Hook", Checked = _settings.EnableHotkeys, ForeColor = Theme.Text, AutoSize = true, Location = new Point(14, 36) };
+            var chkFlow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 4)
+            };
+            _chkEnableHotkeys = new CheckBox { Text = "Enable HP Key Hook", Checked = _settings.EnableHotkeys, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 2, 14, 2) };
             _chkEnableHotkeys.CheckedChanged += delegate { _settings.EnableHotkeys = _chkEnableHotkeys.Checked; _settings.Save(); };
-            c1.Controls.Add(_chkEnableHotkeys);
-
-            _chkEnablePen = new CheckBox { Text = "Enable Pen Top Button Hook (Win+F20/F19/F18)", Checked = _settings.EnablePenHooks, ForeColor = Theme.Text, AutoSize = true, Location = new Point(192, 36) };
+            _chkEnablePen = new CheckBox { Text = "Enable Pen Top Button Hook (Win+F20/F19/F18)", Checked = _settings.EnablePenHooks, ForeColor = Theme.Text, AutoSize = true, Margin = new Padding(0, 2, 0, 2) };
             _chkEnablePen.CheckedChanged += delegate { _settings.EnablePenHooks = _chkEnablePen.Checked; _settings.Save(); };
-            c1.Controls.Add(_chkEnablePen);
+            chkFlow.Controls.Add(_chkEnableHotkeys);
+            chkFlow.Controls.Add(_chkEnablePen);
+            AddAutoRow(b1, chkFlow);
 
-            _lblCapturedKey = Theme.MakeLabel(FormatHpKeyLabel(), 8.3f, FontStyle.Regular, Theme.Accent, 14, 64);
-            c1.Controls.Add(_lblCapturedKey);
-
-            _btnCaptureKey = Theme.MakeButton("Capture HP Key", pw - 160, 56, 146, 26, Theme.Accent);
-            _btnCaptureKey.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            var capRow = MakeRowTable(2, new float[] { 100f, 0f });
+            _lblCapturedKey = Theme.MakeAutoLabel(FormatHpKeyLabel(), 8.3f, FontStyle.Regular, Theme.Accent);
+            _lblCapturedKey.Dock = DockStyle.Fill;
+            _lblCapturedKey.TextAlign = ContentAlignment.MiddleLeft;
+            _btnCaptureKey = Theme.MakeFlatButton("Capture HP Key", Theme.Accent, 8.4f, FontStyle.Bold);
             _btnCaptureKey.Click += delegate
             {
                 _btnCaptureKey.Text = "Press HP Key now...";
@@ -1285,64 +1561,95 @@ namespace SpectreHelper.UI
                     });
                 });
             };
-            c1.Controls.Add(_btnCaptureKey);
+            capRow.Controls.Add(_lblCapturedKey, 0, 0);
+            capRow.Controls.Add(_btnCaptureKey, 1, 0);
+            AddAutoRow(b1, capRow);
+            AddAutoRow(root, c1);
 
-            // Card 2: Bindings list + editor (grows with window height!)
-            var c2 = Theme.MakeCard(0, 102, pw, 424);
-            c2.MinimumSize = new Size(320, 360);
-            c2.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("Trigger Bindings (select one to edit)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            // Card 2: Bindings list + editor (grows with window height)
+            _bindingsCard = Theme.MakeFillCard(310);
+            var b2 = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 0,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            b2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _bindingsCard.Controls.Add(b2);
+
+            var lblB = Theme.MakeAutoLabel("Trigger Bindings (select one to edit)", 8.8f, FontStyle.Bold, Theme.Text);
+            lblB.Margin = new Padding(0, 0, 0, 6);
+            AddAutoRow(b2, lblB);
 
             _lstBindings = new ListBox
             {
-                Location = new Point(12, 36),
-                Size = new Size(pw - 24, 224),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
+                MinimumSize = new Size(0, 120),
+                IntegralHeight = false,
                 BackColor = Theme.CardAlt,
                 ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle,
-                Font = Theme.MakeFont(8.8f, FontStyle.Regular)
+                Font = Theme.MakeFont(8.6f, FontStyle.Regular),
+                Margin = new Padding(0, 0, 0, 8)
             };
             _lstBindings.SelectedIndexChanged += delegate { LoadSelectedBinding(); };
-            c2.Controls.Add(_lstBindings);
+            AddPercentRow(b2, _lstBindings, 100f);
 
-            var lblActType = Theme.MakeLabel("Action Type:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 274);
-            lblActType.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            c2.Controls.Add(lblActType);
+            var typeRow = MakeRowTable(2, new float[] { 0f, 100f });
+            var lblType = Theme.MakeAutoLabel("Action Type:", 8.4f, FontStyle.Regular, Theme.Muted);
+            lblType.Anchor = AnchorStyles.Left;
+            lblType.Margin = new Padding(0, 4, 8, 2);
             _cmbActionType = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Location = new Point(116, 270),
-                Size = new Size(270, 26),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
                 BackColor = Theme.CardAlt,
-                ForeColor = Theme.Text
+                ForeColor = Theme.Text,
+                Margin = new Padding(0, 2, 0, 2)
             };
             foreach (BindingActionType t in Enum.GetValues(typeof(BindingActionType)))
                 _cmbActionType.Items.Add(t);
-            c2.Controls.Add(_cmbActionType);
+            typeRow.Controls.Add(lblType, 0, 0);
+            typeRow.Controls.Add(_cmbActionType, 1, 0);
+            AddAutoRow(b2, typeRow);
 
-            var lblActParam = Theme.MakeLabel("App / Keys / Text:", 8.5f, FontStyle.Regular, Theme.Muted, 12, 312);
-            lblActParam.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            c2.Controls.Add(lblActParam);
+            var paramRow = MakeRowTable(2, new float[] { 0f, 100f });
+            var lblParam = Theme.MakeAutoLabel("App / Keys / Text:", 8.4f, FontStyle.Regular, Theme.Muted);
+            lblParam.Anchor = AnchorStyles.Left;
+            lblParam.Margin = new Padding(0, 4, 8, 2);
             _txtActionParam = new TextBox
             {
-                Location = new Point(116, 308),
-                Size = new Size(pw - 128, 24),
-                Anchor = AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
                 BackColor = Theme.CardAlt,
                 ForeColor = Theme.Text,
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 2, 0, 2)
             };
-            c2.Controls.Add(_txtActionParam);
+            paramRow.Controls.Add(lblParam, 0, 0);
+            paramRow.Controls.Add(_txtActionParam, 1, 0);
+            AddAutoRow(b2, paramRow);
 
-            var lblHint = Theme.MakeLabel("KeySequence examples: ^c (Ctrl+C), %{TAB} (Alt+Tab), +{F10}, ^+s (Ctrl+Shift+S)", 7.8f, FontStyle.Regular, Theme.Muted, 12, 340);
-            lblHint.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
-            c2.Controls.Add(lblHint);
+            var lblHint = Theme.MakeAutoLabel("KeySequence examples: ^c (Ctrl+C), %{TAB} (Alt+Tab), +{F10}, ^+s (Ctrl+Shift+S)", 7.8f, FontStyle.Regular, Theme.Muted);
+            lblHint.Dock = DockStyle.Fill;
+            lblHint.Margin = new Padding(0, 4, 0, 6);
+            AddAutoRow(b2, lblHint);
 
-            var btnSaveBind = Theme.MakeButton("Save Binding", 12, 370, 150, 32, Theme.Accent);
-            btnSaveBind.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            var actBtns = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = true,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0)
+            };
+            var btnSaveBind = Theme.MakeFlatButton("Save Binding", Theme.Accent, 8.6f, FontStyle.Bold);
+            btnSaveBind.Margin = new Padding(0, 0, 8, 0);
             btnSaveBind.Click += delegate
             {
                 int idx = _lstBindings.SelectedIndex;
@@ -1355,10 +1662,7 @@ namespace SpectreHelper.UI
                 _lstBindings.SelectedIndex = idx;
                 SetStatus("Saved binding for " + _settings.Bindings[idx].DisplayName, Theme.Good);
             };
-            c2.Controls.Add(btnSaveBind);
-
-            var btnBrowse = Theme.MakeButton("Browse App...", 172, 370, 124, 32, Theme.CardAlt);
-            btnBrowse.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            var btnBrowse = Theme.MakeFlatButton("Browse App...", Theme.CardAlt, 8.6f, FontStyle.Regular);
             btnBrowse.Click += delegate
             {
                 using (var ofd = new OpenFileDialog { Filter = "Programs|*.exe;*.lnk;*.bat|All Files|*.*" })
@@ -1370,8 +1674,11 @@ namespace SpectreHelper.UI
                     }
                 }
             };
-            c2.Controls.Add(btnBrowse);
+            actBtns.Controls.Add(btnSaveBind);
+            actBtns.Controls.Add(btnBrowse);
+            AddAutoRow(b2, actBtns);
 
+            AddPercentRow(root, _bindingsCard, 100f);
             RefreshBindingsList();
             if (_lstBindings.Items.Count > 0) _lstBindings.SelectedIndex = 0;
         }
@@ -1459,20 +1766,12 @@ namespace SpectreHelper.UI
         // ================= TAB 5: TOOLS & HP BLOAT =================
         private void BuildTabTools()
         {
-            var p = _pages[5];
-            int pw = 568;
+            var root = _pageRoots[5];
 
-            var c1 = Theme.MakeCard(0, 0, pw, 100);
-            p.Controls.Add(c1);
-            c1.Controls.Add(Theme.MakeLabel("Startup & Persistence", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
+            var c1 = Theme.MakeFlowCard();
+            var b1 = MakeCardBody(c1, "Startup & Persistence", null);
 
-            _chkStartupTask = new CheckBox
-            {
-                Text = "Run SpectreHelper at Windows logon as Admin (Silent — zero UAC prompts!)",
-                ForeColor = Theme.Text,
-                AutoSize = true,
-                Location = new Point(14, 38)
-            };
+            _chkStartupTask = MakeWrapCheckBox("Run SpectreHelper at Windows logon as Admin (Silent — zero UAC prompts!)", Theme.Text, FontStyle.Regular);
             _chkStartupTask.CheckedChanged += delegate
             {
                 if (_uiSyncing) return;
@@ -1486,46 +1785,56 @@ namespace SpectreHelper.UI
                     _uiSyncing = false;
                 }
             };
-            c1.Controls.Add(_chkStartupTask);
+            AddAutoRow(b1, _chkStartupTask);
 
-            _chkApplyStartup = new CheckBox
-            {
-                Text = "Re-apply thermal mode, fan mode & CPU policy automatically on boot and wake",
-                ForeColor = Theme.Muted,
-                AutoSize = true,
-                Checked = _settings.ApplyOnStartup,
-                Location = new Point(14, 66)
-            };
+            _chkApplyStartup = MakeWrapCheckBox("Re-apply thermal mode, fan mode & CPU policy automatically on boot and wake", Theme.Muted, FontStyle.Regular);
+            _chkApplyStartup.Checked = _settings.ApplyOnStartup;
             _chkApplyStartup.CheckedChanged += delegate { _settings.ApplyOnStartup = _chkApplyStartup.Checked; _settings.Save(); };
-            c1.Controls.Add(_chkApplyStartup);
+            AddAutoRow(b1, _chkApplyStartup);
+            AddAutoRow(root, c1);
 
-            var c2 = Theme.MakeCard(0, 110, pw, 416);
-            c2.MinimumSize = new Size(320, 320);
-            c2.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            p.Controls.Add(c2);
-            c2.Controls.Add(Theme.MakeLabel("HP Background Services Manager (Reversible Bloat Killer)", 8.8f, FontStyle.Bold, Theme.Text, 12, 10));
-            c2.Controls.Add(Theme.MakeLabel("Disable heavy myHP / Portrait Displays / Telemetry services once SpectreHelper replaces them.", 8f, FontStyle.Regular, Theme.Muted, 12, 32));
+            _servicesCard = Theme.MakeFillCard(260);
+            var b2 = new TableLayoutPanel
+            {
+                ColumnCount = 1,
+                RowCount = 0,
+                Dock = DockStyle.Fill,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0),
+                Padding = new Padding(0)
+            };
+            b2.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _servicesCard.Controls.Add(b2);
+
+            var lblS = Theme.MakeAutoLabel("HP Background Services Manager (Reversible Bloat Killer)", 8.8f, FontStyle.Bold, Theme.Text);
+            AddAutoRow(b2, lblS);
+            var lblS2 = Theme.MakeAutoLabel("Disable heavy myHP / Portrait Displays / Telemetry services once SpectreHelper replaces them.", 8.0f, FontStyle.Regular, Theme.Muted);
+            lblS2.Dock = DockStyle.Fill;
+            lblS2.Margin = new Padding(0, 0, 0, 6);
+            AddAutoRow(b2, lblS2);
 
             _lvServices = new ListView
             {
                 View = View.Details,
                 FullRowSelect = true,
-                Location = new Point(12, 58),
-                Size = new Size(pw - 24, 300),
-                Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right,
+                Dock = DockStyle.Fill,
+                MinimumSize = new Size(0, 140),
                 BackColor = Theme.CardAlt,
                 ForeColor = Theme.Text,
-                BorderStyle = BorderStyle.FixedSingle
+                BorderStyle = BorderStyle.FixedSingle,
+                Margin = new Padding(0, 0, 0, 8)
             };
             _lvServices.Columns.Add("Service", 160);
             _lvServices.Columns.Add("Status", 78);
             _lvServices.Columns.Add("Startup", 84);
             _lvServices.Columns.Add("Description", 214);
-            c2.Controls.Add(_lvServices);
+            _lvServices.SizeChanged += delegate { ResizeServiceColumns(); };
+            AddPercentRow(b2, _lvServices, 100f);
 
-            var btnKillBloat = Theme.MakeButton("Stop & Disable HP Bloat Services", 12, 370, 240, 32, Color.FromArgb(148, 44, 36));
-            btnKillBloat.Font = Theme.MakeFont(8.5f, FontStyle.Bold);
-            btnKillBloat.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            var svcBtns = MakeRowTable(3, new float[] { 46f, 32f, 22f });
+            var btnKillBloat = Theme.MakeFillButton("Stop & Disable HP Bloat", Color.FromArgb(148, 44, 36), 8.4f, FontStyle.Bold);
             btnKillBloat.Click += delegate
             {
                 string msg;
@@ -1533,10 +1842,7 @@ namespace SpectreHelper.UI
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                 RefreshToolsPage();
             };
-            c2.Controls.Add(btnKillBloat);
-
-            var btnRestore = Theme.MakeButton("Restore HP Services", 262, 370, 152, 32, Theme.CardAlt);
-            btnRestore.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            var btnRestore = Theme.MakeFillButton("Restore HP Services", Theme.CardAlt, 8.4f, FontStyle.Regular);
             btnRestore.Click += delegate
             {
                 string msg;
@@ -1544,12 +1850,25 @@ namespace SpectreHelper.UI
                 SetStatus(msg, ok ? Theme.Good : Theme.Warn);
                 RefreshToolsPage();
             };
-            c2.Controls.Add(btnRestore);
-
-            var btnRefreshSvc = Theme.MakeButton("Refresh", pw - 128, 370, 116, 32, Theme.CardAlt);
-            btnRefreshSvc.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+            var btnRefreshSvc = Theme.MakeFillButton("Refresh", Theme.CardAlt, 8.4f, FontStyle.Regular);
             btnRefreshSvc.Click += delegate { RefreshToolsPage(); };
-            c2.Controls.Add(btnRefreshSvc);
+
+            svcBtns.Controls.Add(btnKillBloat, 0, 0);
+            svcBtns.Controls.Add(btnRestore, 1, 0);
+            svcBtns.Controls.Add(btnRefreshSvc, 2, 0);
+            AddAutoRow(b2, svcBtns);
+
+            AddPercentRow(root, _servicesCard, 100f);
+        }
+
+        private void ResizeServiceColumns()
+        {
+            if (_lvServices == null || _lvServices.Columns.Count < 4) return;
+            int w = Math.Max(260, _lvServices.ClientSize.Width - 6);
+            _lvServices.Columns[0].Width = (int)(w * 0.29);
+            _lvServices.Columns[1].Width = (int)(w * 0.14);
+            _lvServices.Columns[2].Width = (int)(w * 0.15);
+            _lvServices.Columns[3].Width = w - _lvServices.Columns[0].Width - _lvServices.Columns[1].Width - _lvServices.Columns[2].Width;
         }
 
         private void RefreshToolsPage()
@@ -1571,11 +1890,17 @@ namespace SpectreHelper.UI
                 li.ForeColor = s.Status.Equals("Running", StringComparison.OrdinalIgnoreCase) ? Theme.Warn : Theme.Good;
                 _lvServices.Items.Add(li);
             }
+            ResizeServiceColumns();
         }
 
         private void BuildFooter()
         {
-            _footerPanel = new Panel { Size = new Size(592, 28), Dock = DockStyle.Bottom, Padding = new Padding(12, 0, 12, 0), BackColor = Theme.Card };
+            _footerPanel = new Panel();
+            _footerPanel.Dock = DockStyle.Bottom;
+            _footerPanel.AutoSize = true;
+            _footerPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _footerPanel.Padding = new Padding(12, 5, 12, 5);
+            _footerPanel.BackColor = Theme.Card;
             _footerPanel.Resize += delegate { _footerPanel.Invalidate(); };
             _footerPanel.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -1585,10 +1910,12 @@ namespace SpectreHelper.UI
             _lblStatus = new Label
             {
                 Text = "Ready.",
+                UseMnemonic = false,
                 Font = Theme.MakeFont(8.3f, FontStyle.Regular),
                 ForeColor = Theme.Muted,
                 BackColor = Color.Transparent,
-                Dock = DockStyle.Fill,
+                Dock = DockStyle.Top,
+                AutoSize = true,
                 AutoEllipsis = true,
                 TextAlign = ContentAlignment.MiddleLeft
             };
@@ -1635,6 +1962,7 @@ namespace SpectreHelper.UI
             };
         }
 
+        // ================= POWER, TELEMETRY & LIFECYCLE =================
         private void LoadAllInitialStates()
         {
             bool onAc = (SystemInformation.PowerStatus.PowerLineStatus == PowerLineStatus.Online);
@@ -1798,11 +2126,13 @@ namespace SpectreHelper.UI
             if (!Visible)
             {
                 Show();
+                RefreshDpiMetrics();
                 FitToScreen(true, true);
             }
             else
             {
-                FitToScreen(false, false);
+                RefreshDpiMetrics();
+                EnsureInsideCurrentScreen();
             }
             Activate();
         }

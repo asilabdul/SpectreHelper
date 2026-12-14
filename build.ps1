@@ -9,6 +9,7 @@ $outExe = Join-Path $outDir "SpectreHelper.exe"
 
 $sources = Get-ChildItem -Path (Join-Path $root "src") -Recurse -Filter "*.cs" | Select-Object -ExpandProperty FullName
 $manifest = Join-Path $root "app.manifest"
+$appConfig = Join-Path $root "app.config"
 
 $args = @(
     "/nologo",
@@ -28,5 +29,10 @@ $args = @(
 Write-Host "Building SpectreHelper.exe ($($sources.Count) source files)..."
 & $csc @args
 if ($LASTEXITCODE -ne 0) { throw "Build failed with exit code $LASTEXITCODE" }
+
+if (Test-Path $appConfig) {
+    Copy-Item -Path $appConfig -Destination ($outExe + ".config") -Force
+}
+
 $info = Get-Item $outExe
 Write-Host ("Build succeeded: {0} ({1:N0} bytes)" -f $info.FullName, $info.Length)

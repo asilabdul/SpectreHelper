@@ -24,13 +24,15 @@ namespace SpectreHelper.UI
             return new Font("Segoe UI", size, style, GraphicsUnit.Point);
         }
 
-        public static Panel MakeCard(int x, int y, int w, int h)
+        public static Panel MakeFlowCard()
         {
             var p = new Panel();
-            p.Location = new Point(x, y);
-            p.Size = new Size(w, h);
             p.BackColor = Card;
-            p.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            p.Dock = DockStyle.Fill;
+            p.AutoSize = true;
+            p.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            p.Padding = new Padding(12, 10, 12, 10);
+            p.Margin = new Padding(0, 0, 0, 8);
             p.Resize += delegate { p.Invalidate(); };
             p.Paint += delegate(object s, PaintEventArgs e)
             {
@@ -42,31 +44,79 @@ namespace SpectreHelper.UI
             return p;
         }
 
-        public static Label MakeLabel(string text, float size, FontStyle style, Color color, int x, int y)
+        public static Panel MakeFillCard(int minHeight)
+        {
+            var p = new Panel();
+            p.BackColor = Card;
+            p.Dock = DockStyle.Fill;
+            p.AutoSize = true;
+            p.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            p.MinimumSize = new Size(0, minHeight);
+            p.Padding = new Padding(12, 10, 12, 10);
+            p.Margin = new Padding(0, 0, 0, 4);
+            p.Resize += delegate { p.Invalidate(); };
+            p.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (var pen = new Pen(Border, 1f))
+                {
+                    e.Graphics.DrawRectangle(pen, 0, 0, p.Width - 1, p.Height - 1);
+                }
+            };
+            return p;
+        }
+
+        public static Label MakeAutoLabel(string text, float size, FontStyle style, Color color)
         {
             var l = new Label();
             l.Text = text;
+            l.UseMnemonic = false;
             l.Font = MakeFont(size, style);
             l.ForeColor = color;
             l.BackColor = Color.Transparent;
             l.AutoSize = true;
-            l.Location = new Point(x, y);
+            l.Margin = new Padding(0, 2, 6, 2);
             return l;
         }
 
-        public static Button MakeButton(string text, int x, int y, int w, int h, Color back)
+        public static Button MakeFlatButton(string text, Color back, float fontSize, FontStyle style)
         {
             var b = new Button();
             b.Text = text;
-            b.Location = new Point(x, y);
-            b.Size = new Size(w, h);
+            b.UseMnemonic = false;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = Border;
             b.FlatAppearance.BorderSize = 1;
             b.BackColor = back;
             b.ForeColor = Text;
-            b.Font = MakeFont(8.8f, FontStyle.Regular);
+            b.Font = MakeFont(fontSize, style);
+            b.AutoSize = true;
+            b.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            b.Padding = new Padding(8, 3, 8, 3);
+            b.TextAlign = ContentAlignment.MiddleCenter;
             b.Cursor = Cursors.Hand;
+            b.UseVisualStyleBackColor = false;
+            return b;
+        }
+
+        public static Button MakeFillButton(string text, Color back, float fontSize, FontStyle style)
+        {
+            var b = new Button();
+            b.Text = text;
+            b.UseMnemonic = false;
+            b.FlatStyle = FlatStyle.Flat;
+            b.FlatAppearance.BorderColor = Border;
+            b.FlatAppearance.BorderSize = 1;
+            b.BackColor = back;
+            b.ForeColor = Text;
+            b.Font = MakeFont(fontSize, style);
+            b.Dock = DockStyle.Fill;
+            b.AutoEllipsis = false;
+            b.Padding = new Padding(2, 0, 2, 0);
+            b.Margin = new Padding(2, 2, 2, 2);
+            b.MinimumSize = new Size(0, 30);
+            b.TextAlign = ContentAlignment.MiddleCenter;
+            b.Cursor = Cursors.Hand;
+            b.UseVisualStyleBackColor = false;
             return b;
         }
 
