@@ -21,8 +21,29 @@ namespace SpectreHelper.UI
         private bool _reallyExiting;
         private bool _uiSyncing;
         private double _lastTempC = double.NaN;
+        private int _lastFan1Rpm = -1;
+        private int _lastFan2Rpm = -1;
+        private int _lastBattPct = -1;
+        private bool _lastOnAc = false;
         private int _lastPowerState = -1; // -1=unknown, 0=battery, 1=AC
         private bool _initializedLayout;
+
+        // Tray menu dynamic references
+        private ContextMenuStrip _trayMenu;
+        private ToolStripMenuItem _miTrayHeader;
+        private Dictionary<BiosThermalMode, ToolStripMenuItem> _miThermalModes = new Dictionary<BiosThermalMode, ToolStripMenuItem>();
+        private ToolStripMenuItem _miAutoPower;
+        private ToolStripMenuItem _miCpuMax;
+        private ToolStripMenuItem _miFanBiosAuto;
+        private ToolStripMenuItem _miFanSmartCurve;
+        private ToolStripMenuItem _miFanQuiet;
+        private ToolStripMenuItem _miFanBal;
+        private ToolStripMenuItem _miFanHigh;
+        private ToolStripMenuItem _miFanMax;
+        private ToolStripMenuItem _miDisplayMenu;
+        private ToolStripMenuItem _miTouchpad;
+        private ToolStripMenuItem _miMuteSpk;
+        private ToolStripMenuItem _miMuteMic;
 
         // Core layout shell
         private Panel _headerPanel;
@@ -125,7 +146,7 @@ namespace SpectreHelper.UI
             ClientSize = new Size(640, 800);
             ShowInTaskbar = !startInTray;
 
-            Icon = Theme.CreateTrayIcon(HpBios.IsElevated());
+            Icon = Theme.LoadAppIcon();
 
             BuildHeader();
             BuildTabs();
@@ -1923,11 +1944,137 @@ namespace SpectreHelper.UI
             Controls.Add(_footerPanel);
         }
 
+        private static ToolStripMenuItem MakeTrayItem(string text, EventHandler onClick)
+        {
+            var mi = new ToolStripMenuItem(text);
+            mi.ForeColor = Theme.Text;
+            mi.BackColor = Theme.MenuBg;
+            if (onClick != null) mi.Click += onClick;
+            return mi;
+        }
+
         private void BuildTrayIcon()
         {
-            var menu = new ContextMenuStrip();
-            menu.Items.Add("Open SpectreHelper", null, delegate { ShowPopupWindow(); });
-            menu.Items.Add("Reset Window Size", null, delegate
+            _trayMenu = new ContextMenuStrip();
+            _trayMenu.Renderer = new DarkMenuRenderer();
+            _trayMenu.BackColor = Theme.MenuBg;
+            _trayMenu.ForeColor = Theme.Text;
+            _trayMenu.Font = Theme.MakeFont(9f, FontStyle.Regular);
+            _trayMenu.ShowImageMargin = true;
+            _trayMenu.ShowCheckMargin = false;
+            _trayMenu.Opening += delegate { RefreshTrayMenuState(); };
+
+            // Live status header
+            _miTrayHeader = MakeTrayItem("SpectreHelper", null);
+            _miTrayHeader.Enabled = false;
+            _miTrayHeader.Font = Theme.MakeFont(8.5f, FontStyle.Bold);
+            _trayMenu.Items.Add(_miTrayHeader);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+
+            var miOpen = MakeTrayItem("Open SpectreHelper", delegate { ShowPopupWindow(); });
+            miOpen.Font = Theme.MakeFont(9f, FontStyle.Bold);
+            _trayMenu.Items.Add(miOpen);
+            _trayMenu.Items.Add(new ToolStripSeparator());
+
+            // Thermal Mode submenu
+            var miThermal = MakeTrayItem("Thermal Mode", null);
+            BiosThermalMode[] tModes = new BiosThermalMode[]
+            {
+                BiosThermalMode.SmartSense, BiosThermalMode.Balanced, BiosThermalMode.Performance,
+                BiosThermalMode.Cool, BiosThermalMode.Quiet, BiosThermalMode.PowerSaver
+            };
+            string[] tLabels = new string[] { "Smart Sense", "Balanced", "Performance", "Cool", "Quiet", "Power Saver" };
+            for (int i = 0; i < tModes.Length; i++)
+            {
+                BiosThermalMode tm = tModes[i];
+                var item = MakeTrayItem(tLabels[i], delegate { SelectThermalMode(tm); });
+                miThermal.DropDownItems.Add(item);
+                _miThermalModes[tm] = item;
+            }
+            miThermal.DropDownItems.Add(new ToolStripSeparator());
+            _miAutoPower = MakeTrayItem("Auto-Switch (AC → Perf / Batt → Smart)", delegate
+            {
+                _settings.AutoSwitchThermalOnPower = !_settings.AutoSwitchThermalOnPower;
+                _settings.Save();
+                _uiSyncing = true;
+                if (_chkAutoPowerMode != null) _chkAutoPowerMode.Checked = _settings.AutoSwitchThermalOnPower;
+                _uiSyncing = false;
+                if (_settings.AutoSwitchThermalOnPower) CheckAutoPowerThermal(true);
+                else SetStatus("Auto AC/Battery thermal switching disabled.", Theme.Muted);
+            });
+            miThermal.DropDownItems.Add(_miAutoPower);
+
+            _miCpuMax = MakeTrayItem("Unlock Max CPU Performance", delegate
+            {
+                _settings.CpuMaxPerformance = !_settings.CpuMaxPerformance;
+                _settings.Save();
+                _uiSyncing = true;
+                if (_chkCpuMax != null) _chkCpuMax.Checked = _settings.CpuMaxPerformance;
+                _uiSyncing = false;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    HpBios.ApplyCpuPerformance(_settings.CpuMaxPerformance);
+                    SetStatus(_settings.CpuMaxPerformance ? "CPU Max Performance unlocked." : "CPU power policy restored to balanced.", Theme.Good);
+                });
+            });
+            miThermal.DropDownItems.Add(_miCpuMax);
+            _trayMenu.Items.Add(miThermal);
+
+            // Fan Control submenu
+            var miFan = MakeTrayItem("Fan Control", null);
+            _miFanBiosAuto = MakeTrayItem("BIOS Auto (No Reboot)", delegate { SelectFanMode(FanControlMode.BiosAuto); });
+            _miFanSmartCurve = MakeTrayItem("Smart Auto Curve", delegate { SelectFanMode(FanControlMode.SmartCurve); });
+            _miFanQuiet = MakeTrayItem("Manual: Quiet (L20)", delegate { SetManualPreset(20); });
+            _miFanBal = MakeTrayItem("Manual: Balanced (L32)", delegate { SetManualPreset(32); });
+            _miFanHigh = MakeTrayItem("Manual: High (L42)", delegate { SetManualPreset(42); });
+            _miFanMax = MakeTrayItem("Manual: MAX (100%)", delegate { SetManualPreset(51); });
+            miFan.DropDownItems.Add(_miFanBiosAuto);
+            miFan.DropDownItems.Add(_miFanSmartCurve);
+            miFan.DropDownItems.Add(new ToolStripSeparator());
+            miFan.DropDownItems.Add(_miFanQuiet);
+            miFan.DropDownItems.Add(_miFanBal);
+            miFan.DropDownItems.Add(_miFanHigh);
+            miFan.DropDownItems.Add(_miFanMax);
+            _trayMenu.Items.Add(miFan);
+
+            // Display submenu (populated dynamically on open for internal OLED!)
+            _miDisplayMenu = MakeTrayItem("Display (Internal OLED)", null);
+            _trayMenu.Items.Add(_miDisplayMenu);
+
+            // Quick Toggles submenu
+            var miQuick = MakeTrayItem("Quick Toggles", null);
+            _miTouchpad = MakeTrayItem("Touchpad Edge Gestures", delegate
+            {
+                bool cur; string vendor, err;
+                if (TouchpadController.TryGetEdgeGestures(out cur, out vendor, out err))
+                {
+                    string msg;
+                    bool ok = TouchpadController.SetEdgeGestures(!cur, out msg);
+                    SetStatus(msg, ok ? Theme.Good : Theme.Warn);
+                    if (_activeTab == 3) RefreshAudioTouchpadPage();
+                }
+            });
+            _miMuteSpk = MakeTrayItem("Mute Speakers", delegate
+            {
+                var st = AudioController.GetState();
+                AudioController.SetOutputMute(!st.OutputMuted);
+                if (_activeTab == 3) RefreshAudioTouchpadPage();
+            });
+            _miMuteMic = MakeTrayItem("Mute Microphone", delegate
+            {
+                bool m;
+                AudioController.ToggleMicMute(out m);
+                SetStatus(m ? "Microphone Muted" : "Microphone Unmuted", Theme.Good);
+                if (_activeTab == 3) RefreshAudioTouchpadPage();
+            });
+            miQuick.DropDownItems.Add(_miTouchpad);
+            miQuick.DropDownItems.Add(new ToolStripSeparator());
+            miQuick.DropDownItems.Add(_miMuteSpk);
+            miQuick.DropDownItems.Add(_miMuteMic);
+            _trayMenu.Items.Add(miQuick);
+
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(MakeTrayItem("Reset Window Size", delegate
             {
                 _settings.WindowWidth = 0;
                 _settings.WindowHeight = 0;
@@ -1935,31 +2082,141 @@ namespace SpectreHelper.UI
                 WindowState = FormWindowState.Normal;
                 FitToScreen(true, true);
                 ShowPopupWindow();
-            });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Thermal: Smart Sense", null, delegate { SelectThermalMode(BiosThermalMode.SmartSense); });
-            menu.Items.Add("Thermal: Performance", null, delegate { SelectThermalMode(BiosThermalMode.Performance); });
-            menu.Items.Add("Thermal: Quiet", null, delegate { SelectThermalMode(BiosThermalMode.Quiet); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Fans: BIOS Auto (No Reboot)", null, delegate { SelectFanMode(FanControlMode.BiosAuto); });
-            menu.Items.Add("Fans: Smart Auto Curve", null, delegate { SelectFanMode(FanControlMode.SmartCurve); });
-            menu.Items.Add("Fans: MAX (100%)", null, delegate { SetManualPreset(51); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Toggle Mic Mute", null, delegate { bool m; AudioController.ToggleMicMute(out m); });
+            }));
+
             if (!HpBios.IsElevated())
-                menu.Items.Add("Restart as Administrator", null, delegate { RestartElevated(); });
-            menu.Items.Add(new ToolStripSeparator());
-            menu.Items.Add("Quit SpectreHelper", null, delegate { QuitApp(); });
+            {
+                var miElev = MakeTrayItem("Restart as Administrator", delegate { RestartElevated(); });
+                miElev.ForeColor = Theme.Warn;
+                _trayMenu.Items.Add(miElev);
+            }
+
+            _trayMenu.Items.Add(new ToolStripSeparator());
+            _trayMenu.Items.Add(MakeTrayItem("Quit SpectreHelper", delegate { QuitApp(); }));
 
             _trayIcon = new NotifyIcon();
-            _trayIcon.Icon = Icon;
+            _trayIcon.Icon = Theme.CreateTrayIcon(HpBios.IsElevated());
             _trayIcon.Text = "SpectreHelper";
-            _trayIcon.ContextMenuStrip = menu;
+            _trayIcon.ContextMenuStrip = _trayMenu;
             _trayIcon.Visible = true;
             _trayIcon.MouseClick += delegate(object s, MouseEventArgs e)
             {
                 if (e.Button == MouseButtons.Left) TogglePopupWindow();
             };
+        }
+
+        private void RefreshTrayMenuState()
+        {
+            try
+            {
+                string tStr = double.IsNaN(_lastTempC) ? "--°C" : string.Format("{0:0}°C", _lastTempC);
+                string fStr = (_lastFan1Rpm >= 0 && _lastFan2Rpm >= 0)
+                    ? string.Format("{0}/{1} RPM", _lastFan1Rpm, _lastFan2Rpm)
+                    : (HpBios.IsElevated() ? "-- RPM" : "Non-Admin");
+                string pStr = _lastBattPct >= 0 ? string.Format("{0}% {1}", _lastBattPct, _lastOnAc ? "AC" : "Batt") : "";
+                _miTrayHeader.Text = string.Format("SpectreHelper  •  {0}  •  {1}{2}", tStr, fStr, string.IsNullOrEmpty(pStr) ? "" : ("  •  " + pStr));
+
+                foreach (var kv in _miThermalModes)
+                    kv.Value.Checked = (kv.Key == _settings.ThermalMode);
+                _miAutoPower.Checked = _settings.AutoSwitchThermalOnPower;
+                _miCpuMax.Checked = _settings.CpuMaxPerformance;
+
+                _miFanBiosAuto.Checked = (_settings.FanMode == FanControlMode.BiosAuto);
+                _miFanSmartCurve.Checked = (_settings.FanMode == FanControlMode.SmartCurve);
+                bool isManual = (_settings.FanMode == FanControlMode.ManualLinked || _settings.FanMode == FanControlMode.ManualSeparate);
+                _miFanQuiet.Checked = isManual && _settings.ManualFan1 == 20;
+                _miFanBal.Checked = isManual && _settings.ManualFan1 == 32;
+                _miFanHigh.Checked = isManual && _settings.ManualFan1 == 42;
+                _miFanMax.Checked = isManual && _settings.ManualFan1 >= 51;
+
+                // Rebuild Display submenu dynamically for the internal laptop display
+                _miDisplayMenu.DropDownItems.Clear();
+                string disp = DisplayController.GetPreferredDisplayName();
+                int curHz = DisplayController.GetCurrentRefreshRate(disp);
+                var rates = DisplayController.GetSupportedRefreshRates(disp);
+                var miHzHdr = MakeTrayItem("Refresh Rate", null);
+                miHzHdr.Enabled = false;
+                _miDisplayMenu.DropDownItems.Add(miHzHdr);
+                foreach (int hz in rates)
+                {
+                    int targetHz = hz;
+                    var item = MakeTrayItem(targetHz + " Hz", delegate
+                    {
+                        string msg;
+                        bool ok = DisplayController.SetRefreshRate(disp, targetHz, out msg);
+                        SetStatus(msg, ok ? Theme.Good : Theme.Warn);
+                        if (_activeTab == 1) RefreshDisplayPage();
+                    });
+                    item.Checked = (targetHz == curHz);
+                    _miDisplayMenu.DropDownItems.Add(item);
+                }
+
+                _miDisplayMenu.DropDownItems.Add(new ToolStripSeparator());
+                var miColHdr = MakeTrayItem("Color Profile", null);
+                miColHdr.Enabled = false;
+                _miDisplayMenu.DropDownItems.Add(miColHdr);
+                string activeProf = DisplayController.GetCurrentColorProfile(disp);
+                var allProfs = DisplayController.GetColorProfiles();
+                string[] quickTargets = new string[] { "Native", "Web(sRGB)", "Photos and Videos (P3-D65)", "Low Blue Light" };
+                string[] quickLabels = new string[] { "Native OLED", "sRGB (Web)", "Display P3", "Low Blue Light" };
+                for (int i = 0; i < quickTargets.Length; i++)
+                {
+                    string qName = quickTargets[i];
+                    string qLbl = quickLabels[i];
+                    ColorProfileItem found = null;
+                    for (int k = 0; k < allProfs.Count; k++)
+                    {
+                        if (allProfs[k].DisplayName.Equals(qName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found = allProfs[k];
+                            break;
+                        }
+                    }
+                    if (found != null)
+                    {
+                        string fileToApply = found.FileName;
+                        var ci = MakeTrayItem(qLbl, delegate
+                        {
+                            string msg;
+                            bool ok = DisplayController.ApplyColorProfile(disp, fileToApply, out msg);
+                            SetStatus(msg, ok ? Theme.Good : Theme.Warn);
+                            if (_activeTab == 1) RefreshDisplayPage();
+                        });
+                        ci.Checked = found.FileName.Equals(activeProf, StringComparison.OrdinalIgnoreCase);
+                        _miDisplayMenu.DropDownItems.Add(ci);
+                    }
+                }
+
+                bool hdrSup, hdrEn;
+                if (DisplayController.GetHdrState(disp, out hdrSup, out hdrEn) && hdrSup)
+                {
+                    _miDisplayMenu.DropDownItems.Add(new ToolStripSeparator());
+                    bool nextHdr = !hdrEn;
+                    var miHdr = MakeTrayItem("HDR Enabled", delegate
+                    {
+                        string msg;
+                        bool ok = DisplayController.SetHdrState(disp, nextHdr, out msg);
+                        SetStatus(msg, ok ? Theme.Good : Theme.Warn);
+                        if (_activeTab == 1) RefreshDisplayPage();
+                    });
+                    miHdr.Checked = hdrEn;
+                    _miDisplayMenu.DropDownItems.Add(miHdr);
+                }
+
+                // Quick Toggles live state
+                bool tpOn; string vendor, err;
+                if (TouchpadController.TryGetEdgeGestures(out tpOn, out vendor, out err))
+                {
+                    _miTouchpad.Enabled = true;
+                    _miTouchpad.Checked = tpOn;
+                }
+                else _miTouchpad.Enabled = false;
+
+                var aud = AudioController.GetState();
+                _miMuteSpk.Checked = aud.OutputMuted;
+                _miMuteMic.Checked = aud.InputMuted;
+            }
+            catch { }
         }
 
         // ================= POWER, TELEMETRY & LIFECYCLE =================
@@ -2082,6 +2339,10 @@ namespace SpectreHelper.UI
                     var snap = _monitor.Sample(elevated);
                     var batt = BatteryBiosController.GetBatteryInfo();
                     _lastTempC = !double.IsNaN(snap.AvgTempC) ? snap.AvgTempC : snap.TempC;
+                    _lastFan1Rpm = snap.Fan1Rpm;
+                    _lastFan2Rpm = snap.Fan2Rpm;
+                    _lastBattPct = batt.ChargePercent;
+                    _lastOnAc = batt.OnAcPower;
 
                     CheckAutoPowerThermal(false);
 

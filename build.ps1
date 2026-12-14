@@ -10,6 +10,7 @@ $outExe = Join-Path $outDir "SpectreHelper.exe"
 $sources = Get-ChildItem -Path (Join-Path $root "src") -Recurse -Filter "*.cs" | Select-Object -ExpandProperty FullName
 $manifest = Join-Path $root "app.manifest"
 $appConfig = Join-Path $root "app.config"
+$appIcon = Join-Path $root "assets\SpectreHelper.ico"
 
 $args = @(
     "/nologo",
@@ -17,7 +18,12 @@ $args = @(
     "/platform:x64",
     "/optimize+",
     "/out:$outExe",
-    "/win32manifest:$manifest",
+    "/win32manifest:$manifest"
+)
+if (Test-Path $appIcon) {
+    $args += "/win32icon:$appIcon"
+}
+$args += @(
     "/r:System.dll",
     "/r:System.Core.dll",
     "/r:System.Drawing.dll",
